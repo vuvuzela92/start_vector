@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal
 from enum import StrEnum
 
 
@@ -68,4 +69,15 @@ class HealthCheckReport:
     status: HealthStatus
     checked_at: datetime
     results: tuple[HealthCheckResult, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class UnitLowStockItem:
+    """Хранит товар UNIT, для которого требуется сверить остаток с данными WB."""
+
+    article: str
+    account: str
+    wild: str
+    sheet_stock: Decimal
+    minimum_stock: Decimal
 

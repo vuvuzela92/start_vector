@@ -5,6 +5,11 @@ from src_oop.jobs.funnel_sales.config import TABLE_NAME as FUNNEL_SALES_TABLE
 from src_oop.jobs.health_check.models import HealthCheckTarget, HealthSourceType
 from src_oop.jobs.orders_feed.config import TABLE_NAME as ORDER_FEED_TABLE
 
+UNIT_SPREADSHEET_ID = "1bvZLSNb-CdWzuyBScL6C6x2fw--U1F8BD9PY4krElc4"
+UNIT_SPREADSHEET_TITLE = "UNIT 2.0 (tested)"
+UNIT_MAIN_SHEET_TITLE = "MAIN (tested)"
+LOW_STOCK_REQUIRED_COLUMNS = ("ФБС", "Минимальный остаток", "Артикул", "ЛК", "wild")
+
 
 # Стартовый набор включает только выгрузки, у которых в коде есть понятный
 # источник фактического результата и стабильное правило свежести.

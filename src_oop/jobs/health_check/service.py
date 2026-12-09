@@ -11,6 +11,7 @@ from src_oop.jobs.health_check.models import (
     HealthCheckTarget,
     HealthSourceType,
     HealthStatus,
+    UnitLowStockItem,
 )
 from src_oop.jobs.health_check.repository import (
     GoogleSheetsHealthCheckRepository,
@@ -183,3 +184,33 @@ def format_health_check_alert(report: HealthCheckReport) -> str:
             f"строк={rows_count}; последнее обновление={latest_value}"
         )
     return "\n".join(lines)
+
+
+def format_unit_stock_mismatch_messages(items: list[UnitLowStockItem]) -> list[str]:
+    """Формирует уведомления о нарушении минимального остатка ФБС для Bitrix24.
+
+    Бизнес-правило: в список входят строки, где значение `ФБС` ниже минимума,
+    или таблица показывает достаточный остаток, который не подтверждается WB.
+    """
+    if not items:
+        return []
+    header = (
+        "Обнаружено нарушение минимального остатка ФБС: значение в UNIT ниже "
+        "минимума либо достаточный остаток в UNIT не подтверждается WB. "
+        "Товары:\n\n"
+    )
+    messages: list[str] = []
+    current_rows: list[str] = []
+    current_length = len(header)
+    for item in items:
+        row_text = f"{item.article}\t{item.account}\t{item.wild}"
+        added_length = len(row_text) + (1 if current_rows else 0)
+        if current_rows and current_length + added_length > 3800:
+            messages.append(header + "\n".join(current_rows))
+            current_rows = []
+            current_length = len(header)
+        current_rows.append(row_text)
+        current_length += len(row_text) + (1 if len(current_rows) > 1 else 0)
+    if current_rows:
+        messages.append(header + "\n".join(current_rows))
+    return messages

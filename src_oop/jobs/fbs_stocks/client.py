@@ -27,6 +27,7 @@ class FBSStockFetchResult:
     wb_warehouse_id: int
     stocks_by_chrt_id: dict[int, int]
     retries_used: int = 0
+    not_found_chrt_ids: tuple[int, ...] = ()
 
 
 @dataclass(slots=True)
@@ -69,9 +70,15 @@ class WBFBSStocksClient:
         wb_warehouse_id: int,
         chrt_ids: Sequence[int],
     ) -> FBSStockFetchResult:
-        """Получает остатки WB по chrt_id для склада, чтобы обновить FBS-колонку UNIT."""
+        """Читает остатки WB по складу и возвращает остатки вместе с явными NotFound.
+
+        Бизнес-сценарий: обычные выгрузки используют количества для обновления
+        UNIT, а health-check дополнительно исключает товар только при явном
+        `NotFound` от WB на всех активных складах аккаунта.
+        """
         prepared_chrt_ids = sorted({int(chrt_id) for chrt_id in chrt_ids if chrt_id})
         stocks_by_chrt_id: dict[int, int] = {}
+        not_found_chrt_ids: set[int] = set()
         retries_used = 0
 
         for chunk_start in range(0, len(prepared_chrt_ids), self.chrt_ids_chunk_size):
@@ -85,6 +92,7 @@ class WBFBSStocksClient:
             )
             retries_used += chunk_retries
             stocks_by_chrt_id.update(self._parse_stocks_payload(result_payload))
+            not_found_chrt_ids.update(self._extract_not_found_chrt_ids(result_payload))
 
         logger.info(
             "FBS-остатки WB получены | account=%s | wb_warehouse_id=%s | requested_chrt_ids=%s | returned_rows=%s | retries_used=%s",
@@ -99,6 +107,7 @@ class WBFBSStocksClient:
             wb_warehouse_id=wb_warehouse_id,
             stocks_by_chrt_id=stocks_by_chrt_id,
             retries_used=retries_used,
+            not_found_chrt_ids=tuple(sorted(not_found_chrt_ids)),
         )
 
     async def update_stocks(
@@ -363,6 +372,9 @@ class WBFBSStocksClient:
                         raise PermissionError(
                             f"WB отклонил токен при чтении FBS-остатков: account={account}"
                         )
+                    not_found_chrt_ids = self._extract_not_found_chrt_ids(payload)
+                    if response.status == 404 and not_found_chrt_ids:
+                        return payload, attempt - 1
                     self._raise_for_status_safely(
                         response=response,
                         payload=payload,
