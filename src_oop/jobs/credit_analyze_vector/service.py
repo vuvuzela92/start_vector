@@ -81,6 +81,42 @@ class CreditAnalyzeVectorService:
         )
         return pd.concat([result, pd.DataFrame(added_rows)], ignore_index=True)
 
+    def _correct_start_credit_amounts(self, dataframe: pd.DataFrame) -> pd.DataFrame:
+        """Исправляет распределение долга и процентов в отчете Старт 705977508.
+
+        WB отнес 526,21 рубля к процентам вместо основного долга по кредиту
+        2025081901122. Корректировка действует только в Google-выгрузке и
+        требует точного совпадения исходных сумм, чтобы избежать двойного учета.
+        """
+        result = dataframe.copy()
+        report_mask = (
+            pd.to_numeric(result["realizationreport_id"], errors="coerce")
+            == 705977508
+        ) & result["account"].astype(str).str.strip().str.casefold().eq("старт")
+        report_mask &= result["doc_number"].astype(str).eq("2025081901122")
+        expected = {
+            "credit_body": (Decimal("215705.88"), Decimal("216232.09")),
+            "credit_percent": (Decimal("51601.97"), Decimal("51075.76")),
+        }
+        for column, (original, corrected) in expected.items():
+            row_mask = report_mask & pd.to_numeric(
+                result[column], errors="coerce"
+            ).fillna(0).ne(0)
+            if row_mask.sum() != 1:
+                raise ValueError(
+                    f"Неверное количество строк {column} для отчета 705977508"
+                )
+            index = result.index[row_mask][0]
+            if Decimal(str(result.at[index, column])) != original:
+                raise ValueError(
+                    f"Сумма {column} отчета 705977508 изменилась: корректировка остановлена"
+                )
+            result.at[index, column] = float(corrected)
+        logger.info(
+            "Исправлено распределение долга и процентов по кредиту Старт в отчете 705977508"
+        )
+        return result
+
     def run(self) -> int:
         """Читает удержания и записывает их в прежний лист Google Sheets.
 
@@ -90,6 +126,7 @@ class CreditAnalyzeVectorService:
         """
         dataframe = self._repository.fetch_dataframe()
         dataframe_to_write = self._correct_wb_credit_document(dataframe)
+        dataframe_to_write = self._correct_start_credit_amounts(dataframe_to_write)
         dataframe_to_write = dataframe_to_write.drop(
             columns="updated_at", errors="ignore"
         )
