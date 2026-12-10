@@ -2,7 +2,6 @@ import asyncio
 import inspect
 from typing import Any, Callable, Dict
 
-from src.modules.GOOGLE_SHEETS.credit_analyze_vector import update_credit_data_vector
 from src.modules.WB.reports.tasks import orders_report_today
 from src_oop.jobs.add_new_items.run import add_new_items_run, add_new_items_telegram_bot
 from src_oop.jobs.advert_info.run import advert_info
@@ -24,6 +23,7 @@ from src_oop.jobs.autopilot.run import (
 )
 from src_oop.jobs.bukh_docs.run import get_bukh_docs_async
 from src_oop.jobs.bukh_docs.week_n_redeem_run import update_week_n_redeem
+from src_oop.jobs.credit_analyze_vector.run import update_credit_data_vector
 from src_oop.jobs.bitrix_chat_control.run import (
     bitrix_chat_control_create_tables,
     daily_report,
