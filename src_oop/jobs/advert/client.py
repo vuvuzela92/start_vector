@@ -323,7 +323,12 @@ class WBAdvertStatsClient:
         batch_context: dict[str, object] | None = None,
         allow_failure: bool = False,
     ) -> RequestExecutionResult:
-        """Выполняет HTTP-запросы WB с ограничением частоты и retry без утечки секретов."""
+        """Запрашивает данные WB с лимитом частоты, retry и защитой секретов.
+
+        Для fullstats JSON null означает пустой пакет без строк и не влияет
+        на итоговый статус. Для списка кампаний и прочих неверных структур
+        ответ остаётся ошибкой, чтобы не скрыть неполную загрузку.
+        """
         timeout = aiohttp.ClientTimeout(total=self.request_timeout_seconds)
 
         last_error_message: str | None = None
@@ -344,7 +349,14 @@ class WBAdvertStatsClient:
                 ) as response:
                     status = response.status
                     retry_after = self._parse_retry_after(response.headers.get("Retry-After"))
-                    payload = await self._read_json_payload(response) if status < 400 else None
+                    payload = (
+                        await self._read_json_payload(
+                            response,
+                            null_as_empty=request_name == "fullstats",
+                        )
+                        if status < 400
+                        else None
+                    )
                     response_content_type = response.headers.get("Content-Type", "не указан")
                     response_content_length = response.content_length
 
@@ -374,15 +386,6 @@ class WBAdvertStatsClient:
                             type(payload).__name__,
                             batch_context,
                         )
-                        if payload is None:
-                            logger.error(
-                                "Ответ WB декодирован как JSON null | account=%s | request=%s | HTTP=%s | content_type=%s | content_length=%s",
-                                account,
-                                request_name,
-                                status,
-                                response_content_type,
-                                response_content_length,
-                            )
                         return RequestExecutionResult(None, attempt - 1, attempt, failed=True, error_message=message, responses_429=responses_429)
                     if request_name == "campaign_list" and not isinstance(payload.get("adverts"), list):
                         message = "Ответ списка кампаний WB не содержит массив adverts"
@@ -435,19 +438,31 @@ class WBAdvertStatsClient:
             )
         raise RuntimeError(exhausted_message)
 
-    async def _read_json_payload(self, response: aiohttp.ClientResponse) -> dict | list | None:
-        """Читает JSON, если он объявлен типом содержимого или распознаётся по первому байту."""
+    async def _read_json_payload(
+        self,
+        response: aiohttp.ClientResponse,
+        null_as_empty: bool = False,
+    ) -> dict | list | None:
+        """Читает JSON и считает null пустой статистикой только для fullstats.
+
+        Пустой ответ fullstats пропускается без ошибки пакета, чтобы остальные
+        кампании могли завершиться. Для списка кампаний null остаётся ошибкой,
+        поскольку без списка нельзя определить объём загрузки аккаунта.
+        """
         content_type = response.headers.get("Content-Type", "")
         media_type = content_type.split(";", maxsplit=1)[0].strip().lower()
         if media_type == "application/json" or media_type.endswith("+json"):
             payload = await response.json(content_type=None)
             if payload is None:
                 logger.warning(
-                    "JSON-ответ WB декодирован в null | HTTP=%s | content_type=%s | content_length=%s",
+                    "JSON-ответ WB декодирован в null; %s | HTTP=%s | content_type=%s | content_length=%s",
+                    "пакет fullstats пропущен без строк" if null_as_empty else "ответ будет считаться ошибкой",
                     response.status,
                     media_type,
                     response.content_length,
                 )
+                if null_as_empty:
+                    return []
             return payload
 
         body = await response.read()

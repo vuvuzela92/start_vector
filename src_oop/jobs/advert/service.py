@@ -199,7 +199,7 @@ class AdvertStatsService:
         summary.finished_at = datetime.now()
         summary.duration_seconds = time.monotonic() - run_started
         logger.info(
-            "Завершён AdvertStatsService.run | accounts_processed=%s | succeeded_accounts=%s | partial_accounts=%s | failed_accounts=%s | raw_rows=%s | normalized_rows=%s | written_rows=%s | dropped_missing_key_rows=%s | collapsed_duplicate_rows=%s | planned_batches=%s | http_attempts=%s | responses_429=%s | api_errors=%s | normalization_errors=%s | database_errors=%s | total_retry_count=%s | queue_wait_seconds=%.2f | http_seconds=%.2f | normalization_seconds=%.2f | database_seconds=%.2f | duration_seconds=%.2f | started_at=%s | finished_at=%s",
+            "Завершён AdvertStatsService.run | accounts_processed=%s | succeeded_accounts=%s | partial_accounts=%s | failed_accounts=%s | raw_rows=%s | normalized_rows=%s | written_rows=%s | dropped_missing_key_rows=%s | collapsed_duplicate_rows=%s | failed_batches=%s | planned_batches=%s | http_attempts=%s | responses_429=%s | api_errors=%s | normalization_errors=%s | database_errors=%s | total_retry_count=%s | queue_wait_seconds=%.2f | http_seconds=%.2f | normalization_seconds=%.2f | database_seconds=%.2f | duration_seconds=%.2f | started_at=%s | finished_at=%s",
             summary.accounts_processed,
             summary.succeeded_accounts,
             summary.partial_accounts,
