@@ -1,0 +1,16 @@
+[Unit]
+Description=Start Vector: ежедневная проверка выгрузок и остатков UNIT
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=vector
+Group=vector
+WorkingDirectory=/opt/start_vector
+EnvironmentFile=/etc/start-vector/production.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/start_vector/.venv/bin/python /opt/start_vector/main.py health_check
+TimeoutStartSec=30min
+StandardOutput=journal
+StandardError=journal

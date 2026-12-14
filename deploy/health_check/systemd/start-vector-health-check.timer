@@ -1,0 +1,11 @@
+[Unit]
+Description=Ежедневный запуск health-check Start Vector
+
+[Timer]
+OnCalendar=*-*-* 10:00:00 Europe/Moscow
+AccuracySec=1min
+Persistent=true
+Unit=start-vector-health-check.service
+
+[Install]
+WantedBy=timers.target

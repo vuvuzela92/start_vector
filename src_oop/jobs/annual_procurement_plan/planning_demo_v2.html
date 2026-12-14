@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Вектор · Планирование</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f2;color:#1d322d;font:15px/1.5 system-ui}header{background:#153d35;color:white;padding:18px 5%;display:flex;align-items:center;gap:28px}header b{font-size:21px;letter-spacing:2px}main{max-width:1260px;margin:auto;padding:35px 4%}h1{font-size:clamp(26px,4vw,42px);letter-spacing:-.05em;margin:4px 0 20px}button,input,select{font:inherit;border:1px solid #bdcbc4;border-radius:6px;padding:8px;background:white;color:inherit}button{cursor:pointer}button:hover{background:#e5eee7}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #d48932}label{display:inline-grid;gap:4px;font-size:13px}.bar,.cards{display:flex;gap:14px;align-items:end;flex-wrap:wrap}.cards{margin:23px 0}.card,section{background:white;border:1px solid #d9e1dc;border-radius:12px;padding:20px}.card{flex:1;min-width:160px}.card strong{display:block;font-size:30px}.card:last-child{background:#dcefe1}section{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{padding:12px;text-align:right;border-bottom:1px solid #e1e9e3}th{font-size:13px;color:#51665e}td:first-child,th:first-child{text-align:left}td input{width:84px;text-align:right}small{color:#53695e}dialog{border:0;border-radius:12px;padding:28px;max-width:min(460px,92vw)}dialog::backdrop{background:#153d3580}button.link{border:0;color:#156247;text-decoration:underline}footer{margin-top:16px;color:#53695e}
+nav{display:flex;gap:6px;margin-bottom:22px;border-bottom:1px solid #bdcbc4}nav button{background:transparent;border:0;border-bottom:3px solid transparent;border-radius:0;padding:12px 18px;font-weight:650}nav button[aria-pressed=true]{color:#14563f;border-color:#22865c}.workflow{background:#e8eee8;margin-top:16px;padding:12px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}.workflow span{margin-right:auto}.workflow button{color:white;background:#225c48}.workflow button:disabled{background:#c9d1c9;color:#435349}body[data-view=sales] #modeLabel,body[data-view=sales] .card:not(:first-child){display:none}body[data-view=sales] td,body[data-view=sales] th{padding:7px}body[data-view=sales] td input{width:64px}body[data-view=sales] td:first-child,body[data-view=sales] th:first-child{position:sticky;left:0;background:white;z-index:1}.subtotal{background:#e5f1e9;font-weight:700}#columns th{position:sticky;top:0;background:#f7faf7;z-index:2}#columns th:first-child{left:0;z-index:3;min-width:190px}body[data-view=buy] td:first-child,body[data-view=buy] th:first-child{position:sticky;left:0;background:white;z-index:1}.quarter-start{border-left:2px solid #c0d0c4}.months-grid td input{width:64px}.months-grid td,.months-grid th{padding:7px}.month-summary td{background:#eef4ef;font-weight:650}.hint{font-size:13px;margin:6px 0 16px}
+</style>
+<header><b>ВЕКТОР</b> Планирование</header><main><small>Демонстрационные данные</small><h1>План продаж и закупа</h1>
+<nav aria-label="Вид плана"><button id="salesView" aria-pressed="true">План продаж</button><button id="buyView" aria-pressed="false">План закупа</button></nav>
+<div class="bar"><label>Год<select id="year"><option>2026</option><option>2027</option><option>2028</option></select></label><label id="modeLabel">Представление<select id="mode"><option>Месяц</option><option>Квартал</option></select></label><label><span id="periodTitle">Период</span><select id="period"></select></label><label>Поиск товара<input id="searchBox" placeholder="Артикул или название"></label><button id="clearSearch" type="button">Сбросить поиск</button><button id="exportCsv" type="button">Скачать CSV</button></div>
+<div class="workflow"><label>Роль в демо<select id="role"><option>Категорийный менеджер</option><option>Руководитель категории</option><option>Руководитель закупки</option></select></label><span id="statusLine" aria-live="polite"></span><button id="advance"></button></div>
+<div class="cards"><div class="card">План продаж, шт.<strong id="sales"></strong></div><div class="card">Ожидается, шт.<strong id="transit"></strong></div><div class="card">К закупке, шт.<strong id="buy"></strong></div></div>
+<section><h2 id="caption"></h2><p class="hint" id="tableHint"></p><table><thead><tr id="columns"><th>Товар</th><th>План продаж, шт.</th><th>Начальный остаток</th><th>В пути к периоду</th><th>К закупке, шт.</th></tr></thead><tbody id="rows"></tbody></table><p id="empty" hidden>Товары не найдены</p></section><footer>КМ вводит план по месяцам. В примере закупка покрывает нехватку после вычета свободного остатка и ожидаемых поступлений. Изменения хранятся в этом браузере для демонстрации. Реальная версия будет сохранять планы на сервере и показывать актуальность источников данных.</footer></main>
+<dialog id="detail"><h2 id="itemTitle"></h2><p id="history"></p><form method="dialog"><button>Закрыть</button></form></dialog>
+<script>
+const products=[['wild1940','Органайзер',85,40,20],['wild1964','Набор контейнеров',130,55,30],['wild1999','Дорожная сумка',65,24,12]];
+const months='Январь Февраль Март Апрель Май Июнь Июль Август Сентябрь Октябрь Ноябрь Декабрь'.split(' '), edits=new Map();
+const statuses=new Map();
+let view='sales';
+const key=(type,month=period.selectedIndex)=>[year.value,month,type].join('/');
+let visibleRows=[];
+const state=(type,month)=>statuses.get(key(type,month))??'Открыт';
+const nextState={'Открыт':'Утверждён','Уточнён':'Утверждён','Утверждён':'Закрыт','Закрыт':'Архивирован'};
+const actionLabel={'Открыт':'Утвердить месяц','Уточнён':'Утвердить уточнение','Утверждён':'Закрыть месяц','Закрыт':'Архивировать месяц'};
+function workflow(){
+  document.body.dataset.view=view;
+  salesView.setAttribute('aria-pressed',view==='sales');
+  buyView.setAttribute('aria-pressed',view==='buy');
+  const current=state(view), quarterly=Boolean(mode.selectedIndex)&&view==='buy';
+  const ready=view==='sales'||['Утверждён','Закрыт','Архивирован'].includes(state('sales'));
+  statusLine.textContent=quarterly?'Квартальная сводка по трём месяцам':(view==='sales'?'План продаж':'План закупа')+' · '+current+(ready?'':' · ожидает утверждения продаж');
+  advance.hidden=quarterly||current==='Архивирован';
+  advance.textContent=actionLabel[current]??'Архивирован';
+  advance.disabled=!ready||role.selectedIndex!==(view==='sales'?1:2);
+}
+salesView.onclick=()=>{view='sales';if(mode.selectedIndex){mode.selectedIndex=0;periods()}else render()};
+buyView.onclick=()=>{view='buy';render()};
+advance.onclick=()=>{statuses.set(key(view),nextState[state(view)]);render()};
+role.onchange=()=>render();
+function periods(){period.replaceChildren();(mode.selectedIndex?['I квартал','II квартал','III квартал','IV квартал']:months).forEach(x=>period.add(new Option(x)));render()}
+const procurementHeaders=columns.innerHTML;
+const quarterNames=['I кв.','II кв.','III кв.','IV кв.'];
+const planned=(id,base,month)=>edits.get([year.value,month,id].join('/'))??base+5*month;
+function annualRow(tr,id,base){
+  let annual=0;
+  for(let q=0;q<4;q++){
+    let subtotal=0;
+    const totalCell=document.createElement('td');
+    totalCell.className='subtotal';
+    for(let month=q*3;month<q*3+3;month++){
+      let previous=planned(id,base,month);
+      subtotal+=previous;
+      const cell=tr.insertCell();
+      const locked=['sales','buy'].some(type=>['Закрыт','Архивирован'].includes(state(type,month)));
+      if(locked||role.selectedIndex!==0){cell.textContent=previous;continue}
+      const input=document.createElement('input');
+      input.type='number'; input.min='0'; input.value=previous;
+      input.setAttribute('aria-label',months[month]+' · '+id);
+      cell.append(input);
+      input.onchange=()=>{
+        const value=input.valueAsNumber;
+        if(!Number.isSafeInteger(value)||value<0){input.value=previous;return}
+        if(value===previous)return;
+        edits.set([year.value,month,id].join('/'),value);
+        for(const type of ['sales','buy']){
+          if(state(type,month)==='Утверждён')statuses.set(key(type,month),'Уточнён');
+        }
+        subtotal+=value-previous;
+        visibleSales+=value-previous;
+        previous=value;
+        totalCell.textContent=subtotal;
+        sales.textContent=visibleSales.toLocaleString('ru');
+        workflow();
+      };
+    }
+    totalCell.textContent=subtotal;
+    tr.append(totalCell);
+    annual+=subtotal;
+  }
+  return annual;
+}
+let visibleSales=0;
+function render(){rows.replaceChildren();let totals=[0,0,0];const quarter=mode.selectedIndex,start=period.selectedIndex*(quarter?3:1),end=start+(quarter?3:1);
+workflow();
+const annual=view==='sales';
+visibleRows=[];
+periodTitle.textContent=annual?'Месяц согласования':'Период';
+tableHint.textContent=annual?'Введите план по месяцам. Итоги кварталов пересчитываются сразу. Согласование выполняется по выбранному месяцу.':'Расчётное количество к закупке за месяц. Итоги кварталов суммируют месячные значения.';
+visibleSales=0;
+if(annual){
+  columns.replaceChildren();
+  const labels=['Товар'];
+  months.forEach((name,m)=>{labels.push(name);if(m%3===2)labels.push(quarterNames[Math.floor(m/3)])});
+  for(const name of labels){const th=document.createElement('th');th.textContent=name;if(quarterNames.includes(name))th.className='subtotal';columns.append(th)}
+}else columns.innerHTML=procurementHeaders;
+caption.textContent=(annual?'Годовой план продаж, шт.':period.selectedOptions[0].text)+' · '+year.value;
+for(const [id,name,base,stock,incoming] of products){if(!(id+' '+name).toLowerCase().includes(searchBox.value.trim().toLowerCase()))continue;
+visibleRows.push([id,name,base,stock,incoming]);
+let balance=stock,opening=0,plan=0,arrivals=0,need=0;
+for(let m=0;m<end;m++){const p=planned(id,base,m), delivery=incoming,order=Math.max(0,p-balance-delivery);if(m===start)opening=balance;if(m>=start){plan+=p;arrivals+=delivery;need+=order}balance+=delivery+order-p}
+const tr=rows.insertRow(),button=document.createElement('button');button.className='link';button.textContent=id+' · '+name;tr.insertCell().append(button);button.onclick=()=>{itemTitle.textContent=name+' · '+id;document.getElementById('history').textContent='Данные для примера за январь '+year.value+' г. WMS подтвердила 24 дня с остатком и 5 без остатка. За 2 дня сведений нет. По документу приёмки от 12 января принято '+incoming+' шт.';detail.showModal()};
+if(annual){visibleSales+=annualRow(tr,id,base);continue}
+const monthlyNeed=(month)=>{let balanceAtMonth=stock;for(let m=0;m<=month;m++){const demand=planned(id,base,m),arrival=incoming,order=Math.max(0,demand-balanceAtMonth-arrival);balanceAtMonth+=arrival+order-demand;if(m===month)return order}return 0};
+let annualNeed=0;
+for(let q=0;q<4;q++){let subtotal=0;for(let m=q*3;m<q*3+3;m++){const cell=tr.insertCell();if(m%3===0)cell.className='quarter-start';const amount=monthlyNeed(m);cell.textContent=amount;subtotal+=amount}const totalCell=tr.insertCell();totalCell.className='subtotal';totalCell.textContent=subtotal;annualNeed+=subtotal}
+totals[0]+=plan;totals[1]+=arrivals;totals[2]+=annualNeed}
+if(annual)totals[0]=visibleSales;
+[sales,transit,buy].forEach((el,i)=>el.textContent=totals[i].toLocaleString('ru'));empty.hidden=rows.children.length>0}
+mode.onchange=periods;year.onchange=period.onchange=render;searchBox.oninput=render;periods();
+clearSearch.onclick=()=>{searchBox.value='';render()};
+exportCsv.onclick=()=>{const isSales=view==='sales';const headings=isSales?['wild','Товар',...months.flatMap((m,i)=>i%3===2?[m,quarterNames[Math.floor(i/3)]]:[m])]:['wild','Товар',...months.flatMap((m,i)=>i%3===2?[m,'Итог '+quarterNames[Math.floor(i/3)]]:[m])];const data=[headings];for(const [id,name,base,stock,incoming] of visibleRows){const row=[id,name];for(let q=0;q<4;q++){let sum=0;for(let m=q*3;m<q*3+3;m++){let value;if(isSales)value=planned(id,base,m);else{let balance=stock;for(let j=0;j<=m;j++){const demand=planned(id,base,j),arrival=incoming,order=Math.max(0,demand-balance-arrival);balance+=arrival+order-demand;if(j===m)value=order}}row.push(value);sum+=value}row.push(sum)}data.push(row)}const csv='\uFEFF'+data.map(row=>row.map(value=>'"'+String(value).replaceAll('"','""')+'"').join(';')).join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download='plan-'+view+'-'+year.value+'.csv';link.click();URL.revokeObjectURL(url)};
+</script></html>

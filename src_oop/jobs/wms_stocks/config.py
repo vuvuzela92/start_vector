@@ -36,6 +36,7 @@ WMS_STOCK_ZONES: tuple[WMSStockZone, ...] = (
     WMSStockZone(location_id=36, column_name="fbo", zone_name="ФБО"),
     WMSStockZone(location_id=37, column_name="defects", zone_name="Брак"),
     WMSStockZone(location_id=75, column_name="storage", zone_name="Хранение"),
+    WMSStockZone(location_id=5486, column_name="office", zone_name="Офис"),
 )
 
 # Целевая схема upsert для агрегированных дневных остатков WMS.
@@ -50,6 +51,7 @@ WMS_STOCK_SCHEMA_DEFINITION = {
     "fbo": Integer,
     "defects": Integer,
     "storage": Integer,
+    "office": Integer,
     "loaded_at": DateTime,
 }
 
