@@ -430,7 +430,7 @@ TASKS: Dict[str, Dict[str, Any]] = {
     },
     "update_stocks_in_unit": {
         "func": smart_run(update_stocks_in_unit),
-        "desc": "WB API → UNIT, поле «ФБС общий остаток»; PostgreSQL `wb_stock_2` → UNIT, лист «Остатки ФБО»: только обновление количеств для финансовой витрины",
+        "desc": "Обновление количеств FBS и ФБО в UNIT; «Оборачиваемость ФБО» в MAIN (tested): запас в днях по заказам за 28 завершённых дней без отмен и возвратов",
     },
     "apply_new_fbs_stocks_from_unit": {
         "func": smart_run(apply_new_fbs_stocks_from_unit),
