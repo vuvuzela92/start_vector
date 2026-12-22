@@ -165,9 +165,11 @@ class WBFunnelSalesClient:
                         continue
 
                     if response.status in {400, 401, 403}:
+                        error_description = self._extract_error_description(response_payload)
                         raise PermissionError(
                             "WB отклонил запрос воронки по кабинету: "
-                            f"account={account} status={response.status}"
+                            f"account={account} status={response.status} "
+                            f"описание={error_description}"
                         )
 
                     response.raise_for_status()
@@ -201,6 +203,20 @@ class WBFunnelSalesClient:
             "Запрос ежедневной воронки WB неожиданно исчерпал повторы: "
             f"account={account} report_date={report_date.isoformat()}"
         )
+
+    def _extract_error_description(self, payload: dict) -> str:
+        """Извлекает безопасное пояснение WB для диагностики отказа воронки.
+
+        Бизнес-правило: при ошибке API нужно различать неверный период,
+        ограничения кабинета и проблемы доступа, не выводя заголовки запроса,
+        токен или произвольное тело ответа целиком.
+        """
+        for field_name in ("errorText", "message", "detail", "title"):
+            value = payload.get(field_name)
+            if isinstance(value, str) and value.strip():
+                return value.strip()[:500]
+
+        return "WB не передал пояснение в стандартных полях ответа"
 
     async def _read_json_payload(self, response: aiohttp.ClientResponse) -> dict:
         """Читает JSON-ответ WB и защищает сценарий от невалидного тела ответа."""
