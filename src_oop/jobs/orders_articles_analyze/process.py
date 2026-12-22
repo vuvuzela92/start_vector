@@ -374,6 +374,8 @@ class ProcessArticleAnalyze:
         отчёта; для прибыли по заказам сохраняется ставка эквайринга 3%.
         Налог для обоих расчётов составляет 8% до 1 июля 2026 года и 5% с этой
         даты. Резервные источники не применяются для прибыли от продаж.
+        Если финансовой записи нет, sales_sum и sales_count остаются NULL в
+        витрине; промежуточные нули используются только для числовой обработки.
         Если на любом этапе возникает ошибка, исключение пробрасывается выше.
         """
         current_stage = "load_adv_stat"
@@ -703,6 +705,11 @@ class ProcessArticleAnalyze:
 
             current_stage = "fill_numeric_nulls"
             logger.info("Начат этап обработки | stage=%s", current_stage)
+            missing_fin_sales = df["sales_sum"].isna()
+            logger.info(
+                "Строки без финансовых продаж будут записаны с NULL | rows=%s",
+                int(missing_fin_sales.sum()),
+            )
             numeric_cols = df.select_dtypes(include="number").columns
             logger.info(
                 "Определены числовые колонки | stage=%s | columns=%s",
@@ -793,6 +800,9 @@ class ProcessArticleAnalyze:
             self._log_article_id_quality(stage="bigint_columns_normalized", df=df)
             self._log_sales_revenue_state(stage="bigint_columns_normalized", df=df)
             logger.info("Этап обработки завершён | stage=%s", current_stage)
+
+            for column in ("sales_sum", "sales_count"):
+                df[column] = df[column].astype(object).where(~missing_fin_sales, None)
 
             current_stage = "final_sort"
             logger.info("Начат этап обработки | stage=%s", current_stage)

@@ -155,9 +155,11 @@ class ArticleAnalyzeRepository:
         суммы, количества и средней цены в историческом дневном блоке. Данные
         wb_order_feed по-прежнему используются для дополнительных метрик, где
         они предусмотрены текущим запросом, но не подменяют историческое
-        количество заказов. Предварительная условная прибыль от продаж здесь
-        использует только финансовые данные; итоговая прибыль будет пересчитана
-        после привязки финансового отчёта к аккаунту товара.
+        количество заказов. Продажи берутся только из последнего финансового
+        снимка: отсутствие записи означает NULL, а не нулевую продажу.
+        Предварительная условная прибыль от продаж здесь использует только
+        финансовые данные; итоговая прибыль будет пересчитана после привязки
+        финансового отчёта к аккаунту товара.
         """
         logger.info(
             "Начато выполнение запроса общей статистики | method=get_general_stat | days_ago=%s | days_to=%s",
@@ -224,9 +226,11 @@ class ArticleAnalyzeRepository:
                     )
                 ) AS profit_by_cond_orders,
 
-                -- Продажи берём только из последнего финансового snapshot.
-                COALESCE(fin_sales.sales_sum, 0) AS sales_sum,
-                COALESCE(fin_sales.sales_count, 0) AS sales_count,
+                -- Без финансовой записи оставляем NULL; реальный ноль отчёта сохраняем.
+                CASE WHEN fin_sales.article_id IS NOT NULL
+                    THEN COALESCE(fin_sales.sales_sum, 0) END AS sales_sum,
+                CASE WHEN fin_sales.article_id IS NOT NULL
+                    THEN COALESCE(fin_sales.sales_count, 0) END AS sales_count,
 
                 ROUND(
                     COALESCE(fin_sales.sales_sum, 0) * (
