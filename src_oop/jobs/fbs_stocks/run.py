@@ -18,6 +18,7 @@ from src_oop.jobs.fbs_stocks.config import (
     UNIT_FBO_SPREADSHEET_ID,
 )
 from src_oop.jobs.fbs_stocks.service import FBSStocksService
+from src_oop.jobs.unit.fbo_turnover import update_fbo_turnover_in_unit
 from src_oop.jobs.fbs_stocks.telegram.models import FBSJobFailureContext
 from src_oop.jobs.fbs_stocks.telegram.notifier import FBSStocksTelegramNotifier
 
@@ -209,34 +210,44 @@ def _update_fbo_stocks_in_unit() -> bool:
 
 
 def update_stocks_in_unit() -> None:
-    """Обновляет фактические количества FBS и снимок ФБО в UNIT.
+    """Обновляет количества FBS, снимок ФБО и дни запаса ФБО в UNIT.
 
     FBS-этап получает фактические остатки через WB API и обновляет основную
     колонку UNIT. Независимый ФБО-этап читает снимок PostgreSQL и перезаписывает
-    лист «Остатки ФБО». Оба этапа выполняются даже при сбое одного из них;
-    ошибки возвращаются вызывающему коду после завершения второго этапа.
+    лист «Остатки ФБО». Третий этап пишет «Оборачиваемость ФБО» в MAIN:
+    последний остаток / средние заказы ФБО за 28 завершённых дней, без
+    отмен и возвратов, с учётом заказов в доставке. Все этапы выполняются
+    даже при сбое одного из них; ошибки возвращаются после их завершения.
     Расчёт стоимости всех видов остатков выполняется отдельно финансовой
     задачей `update_wb_fin_model_report`, чтобы этот запуск отвечал только
-    за актуальность исходных количеств.
+    за количества и оценку обеспеченности товаром, а не его стоимость.
     """
 
     async def run_both() -> None:
-        """Запускает оба источника количеств, не блокируя FBS чтением БД.
+        """Запускает три независимых этапа остатков и оборачиваемости UNIT.
 
-        Для общего сценария UNIT важно попробовать обновить оба листа, даже
-        если WB API или PostgreSQL/Google Sheets временно недоступны.
+        Ошибка одного источника не отменяет остальные записи. После завершения
+        всех этапов общий запуск возвращает ошибки, не скрывая частичный успех.
         """
 
         results = await asyncio.gather(
             update_fbs_stocks_in_unit_async(),
             asyncio.to_thread(_update_fbo_stocks_in_unit),
+            asyncio.to_thread(update_fbo_turnover_in_unit),
             return_exceptions=True,
         )
         errors = [result for result in results if isinstance(result, Exception)]
+        for name, result in zip(("FBS", "ФБО", "Оборачиваемость ФБО"), results):
+            if isinstance(result, Exception):
+                logger.error(
+                    "Этап UNIT завершился ошибкой: этап=%s, тип=%s. "
+                    "Остальные этапы завершены независимо; общая задача прерывается.",
+                    name, type(result).__name__,
+                )
         if len(errors) == 1:
             raise errors[0]
         if errors:
-            raise ExceptionGroup("Не удалось обновить FBS и ФБО остатки в UNIT.", errors)
+            raise ExceptionGroup("Ошибки обновления остатков и оборачиваемости UNIT.", errors)
         if results[1] is False:
             logger.warning(
                 "Снимок ФБО пуст: лист ФБО оставлен без изменений, "
