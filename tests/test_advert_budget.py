@@ -106,6 +106,35 @@ class AdvertBudgetTests(TestCase):
         self.assertEqual(result.rows, [])
         self.assertEqual(result.missing_ids, [1])
 
+    def test_failed_budget_batch_preserves_other_batches(self) -> None:
+        """Сбой средней пачки сохраняет первую и не мешает последней."""
+        session = MagicMock()
+        session.request.side_effect = [
+            response({"adverts": [{"advertId": i, "status": 9} for i in range(1, 102)], "next": ""}),
+            response({"adverts": [{"advertId": 1, "total": 12, "currency": "RUB"}]}),
+            response({"detail": "bad request"}, 400),
+            response({"adverts": [{"advertId": 101, "total": 15, "currency": "RUB"}]}),
+        ]
+        with patch("asyncio.sleep", new_callable=AsyncMock):
+            result = asyncio.run(WBAdvertInfoClient().fetch_budgets(session, "A", "test"))
+        self.assertEqual([row["campaign_id"] for row in result.rows], [1, 101])
+        self.assertEqual(result.failed_ids, list(range(51, 101)))
+
+    def test_failed_batch_saves_before_reporting_incomplete(self) -> None:
+        """Сохраняет полученный остаток, но запрещает публикацию при сбое пачки."""
+        row = {"account": "A", "campaign_id": 1}
+        with (
+            patch("src_oop.jobs.advert_info.service.load_api_tokens", return_value={"A": "a"}),
+            patch.object(WBAdvertInfoClient, "fetch_budgets",
+                         return_value=BudgetResult([row], [2], failed_ids=[2])),
+            patch("src_oop.jobs.advert_info.budget.publish_budgets") as publish,
+            patch("src_oop.jobs.advert_info.budget.Database.sync_data_to_postgres") as save,
+            self.assertRaisesRegex(RuntimeError, "проверены не полностью"),
+        ):
+            advert_budget()
+        self.assertEqual(save.call_args.kwargs["data"], [row])
+        publish.assert_not_called()
+
     def test_unavailable_campaign(self) -> None:
         """Ошибки WB с ID и без него не блокируют доступные бюджеты пакета."""
         for status, detail in [(400, "advert not found: 5"), (404, "advert not found")]:

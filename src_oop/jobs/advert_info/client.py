@@ -30,6 +30,7 @@ class BudgetResult:
     rows: list[dict]
     missing_ids: list[int]
     campaigns: list[dict] = field(default_factory=list)
+    failed_ids: list[int] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -94,11 +95,12 @@ class WBAdvertInfoClient:
         ids = dict.fromkeys(item["advertId"] for item in result.payload["adverts"])
         rows = []
         missing_ids: list[int] = []
+        failed_ids: list[int] = []
         for index, batch in enumerate(batched(ids, 50)):
             if index:
                 # Интервал WB между проверками бюджета одного кабинета.
                 await asyncio.sleep(3)
-            adverts = await self._budget_batch(session, account, token, batch)
+            adverts = await self._budget_batch(session, account, token, batch, failed_ids)
             checked_at = datetime.now(UTC)
             pending = set(batch)
             for item in adverts:
@@ -110,7 +112,9 @@ class WBAdvertInfoClient:
                     or type(total) is not int or not isinstance(currency, str)
                     or not currency.strip()
                 ):
-                    raise ValueError("WB вернул некорректные данные бюджета.")
+                    failed_ids.extend(pending)
+                    logger.warning("Некорректные данные бюджета WB; продолжаем | account=%s", account)
+                    break
                 pending.remove(campaign_id)
                 rows.append({
                     "account": account, "campaign_id": campaign_id,
@@ -123,19 +127,29 @@ class WBAdvertInfoClient:
                     "проверено=%s из %s | пропущено=%s",
                     account, len(rows) + len(missing_ids), len(ids), len(missing_ids),
                 )
-        return BudgetResult(rows, missing_ids, result.payload["adverts"])
+        return BudgetResult(rows, missing_ids, result.payload["adverts"], sorted(set(failed_ids)))
 
     async def _budget_batch(
-        self, session: aiohttp.ClientSession, account: str, token: str, ids: tuple[int, ...]
+        self, session: aiohttp.ClientSession, account: str, token: str, ids: tuple[int, ...],
+        failed_ids: list[int],
     ) -> list[dict]:
         """Изолирует недоступные кампании, чтобы WB вернул остатки остальных ID пакета.
 
         Если WB не назвал ID, делим пакет до одиночной кампании. Каждый повтор
         соблюдает интервал бюджета кабинета. Пропуски учитываются в исходном пакете.
+        Отказ части не отменяет бюджеты, полученные для других частей и пачек.
         """
-        payload, _ = await self._request(
-            session, account, token, BUDGET_URL, body={"advertIds": list(ids)}
-        )
+        try:
+            payload, _ = await self._request(
+                session, account, token, BUDGET_URL, body={"advertIds": list(ids)}
+            )
+        except RuntimeError:
+            failed_ids.extend(ids)
+            logger.warning(
+                "Сбой запроса бюджетов WB; продолжаем | account=%s | кампаний=%s",
+                account, len(ids),
+            )
+            return []
         if "adverts" in payload:
             return payload["adverts"]
 
@@ -151,7 +165,7 @@ class WBAdvertInfoClient:
         for part in parts:
             if part:
                 await asyncio.sleep(3)
-                adverts.extend(await self._budget_batch(session, account, token, part))
+                adverts.extend(await self._budget_batch(session, account, token, part, failed_ids))
         return adverts
 
     async def _request(

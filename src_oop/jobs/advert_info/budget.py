@@ -17,7 +17,8 @@ async def advert_budget_async(account: str | None = None) -> None:
     """Запрашивает кампании WB в статусах 4, 9 и 11 и сохраняет остатки по кабинетам.
 
     При неполном ответе только пропущенные ID сохраняют предыдущие значения и даты.
-    Пропуск ID вызывает предупреждение. Сбой запроса кабинета остаётся ошибкой задачи.
+    Пропуск ID вызывает предупреждение. При сбое пачки сохраняются успешные строки,
+    но запуск завершается ошибкой и не публикует неполный отчёт.
     Только полный запуск публикует сводку по артикулам в Google Sheets.
     """
     service = AdvertInfoService()
@@ -56,6 +57,8 @@ async def advert_budget_async(account: str | None = None) -> None:
             )
         logger.info("Проверены бюджеты WB | account=%s | кампаний=%s", name, len(result.rows))
         rows.extend(result.rows)
+        if result.failed_ids:
+            failed.append(name)
 
     if rows or len(failed) < len(tokens):
         Database.sync_data_to_postgres(
