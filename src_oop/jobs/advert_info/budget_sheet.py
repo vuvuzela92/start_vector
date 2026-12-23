@@ -71,11 +71,12 @@ def build_rows(results: dict[str, BudgetResult], vendors: dict[int, str]) -> lis
     return rows
 
 
-def publish_budgets(results: dict[str, BudgetResult]) -> None:
+def publish_budgets(results: dict[str, BudgetResult], *, second_sheet: bool = False) -> None:
     """Обновляет только A:L листа бюджетов по всем кабинетам после записи в БД.
 
     Артикулы продавца читаются одним запросом. Пустая выборка и чужой заголовок
     защищают предыдущий отчёт от перезаписи. Повторы запросов выполняет GoogleTabs.
+    Явный выбор второй вкладки не меняет назначение планового запуска.
     """
     ids = {nm["nmId"] for result in results.values() for campaign in result.campaigns
            for nm in campaign.get("nms") or []}
@@ -88,14 +89,21 @@ def publish_budgets(results: dict[str, BudgetResult]) -> None:
             {"ids": list(ids)},
         ).tuples().all())
     rows = build_rows(results, vendors)
-    if len(rows) != len(ids):
+    account_articles = {
+        (account, nm["nmId"])
+        for account, result in results.items()
+        for campaign in result.campaigns
+        for nm in campaign.get("nms") or []
+    }
+    if len(rows) != len(account_articles):
         raise ValueError("Артикул WB найден в разных кабинетах, публикация отменена.")
+    target_title = "Бюджеты РК 2" if second_sheet else "Бюджеты РК"
     connector = GoogleTabs(
-        table_title=MONITORING_TABLE_TITLE, sheet_title="Бюджеты РК",
+        table_title=MONITORING_TABLE_TITLE, sheet_title=target_title,
         spreadsheet_id=MONITORING_TABLE_ID,
     )
     sheet = connector.sheet_title
-    if sheet.id != 25949565:
+    if sheet.title != target_title or (sheet.id == 25949565) == second_sheet:
         raise ValueError("Изменился идентификатор листа бюджетов, запись отменена.")
     run = connector.execute_with_retry
     previous = run("Проверка артикулов отчёта", sheet.get, "A1:L1")
@@ -112,3 +120,55 @@ def publish_budgets(results: dict[str, BudgetResult]) -> None:
         "Бюджеты выгружены в Google Sheets | артикулов=%s | без артикула продавца=%s",
         len(rows), sum(not row[2] for row in rows),
     )
+
+
+def publish_saved_budgets_to_second_sheet() -> None:
+    """Публикует остатки из БД на второй лист, относя весь бюджет к первому артикулу.
+
+    Кампании без сохранённого артикула и бюджета пропускаются. Сбор WB не
+    повторяется; старые значения checked_at сохраняются как есть.
+    """
+    with Database.get_engine().connect() as connection:
+        records = connection.execute(text("""
+            SELECT i.account, i.campaign_id, i.nm_id, i.campaign_name,
+                   i.payment_type, i.status, b.total, b.currency, b.checked_at
+            FROM public.advert_campaigns_info AS i
+            LEFT JOIN public.advert_campaigns_budget AS b
+              ON b.account = i.account AND b.campaign_id = i.campaign_id
+            WHERE i.status IN (4, 9, 11) AND i.nm_id IS NOT NULL
+              AND i.account IS NOT NULL
+        """)).mappings().all()
+    results: dict[str, BudgetResult] = {}
+    skipped = 0
+    for record in records:
+        try:
+            article = int(str(record["nm_id"]).split(",", maxsplit=1)[0].strip())
+        except ValueError:
+            skipped += 1
+            continue
+        account = record["account"]
+        result = results.setdefault(account, BudgetResult([], [], []))
+        result.campaigns.append({
+            "advertId": record["campaign_id"],
+            "status": record["status"],
+            "settings": {
+                "name": record["campaign_name"],
+                "paymentType": record["payment_type"],
+            },
+            "nms": [{"nmId": article}],
+        })
+        if record["total"] is not None and record["checked_at"] is not None:
+            result.rows.append({
+                "campaign_id": record["campaign_id"],
+                "total": record["total"],
+                "currency": record["currency"],
+                "checked_at": record["checked_at"],
+            })
+        else:
+            result.missing_ids.append(record["campaign_id"])
+    logger.info(
+        "Отчёт бюджетов подготовлен из БД | кампаний=%s | "
+        "пропущено без числового артикула=%s",
+        len(records), skipped,
+    )
+    publish_budgets(results, second_sheet=False)

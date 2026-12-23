@@ -13,13 +13,14 @@ from src_oop.jobs.advert_info.budget_sheet import publish_budgets
 logger = logging.getLogger(__name__)
 
 
-async def advert_budget_async(account: str | None = None) -> None:
+async def advert_budget_async(account: str | None = None, *, second_sheet: bool = False) -> None:
     """Запрашивает кампании WB в статусах 4, 9 и 11 и сохраняет остатки по кабинетам.
 
     При неполном ответе только пропущенные ID сохраняют предыдущие значения и даты.
     Пропуск ID вызывает предупреждение. При сбое пачки сохраняются успешные строки,
     но запуск завершается ошибкой и не публикует неполный отчёт.
     Только полный запуск публикует сводку по артикулам в Google Sheets.
+    По явному запросу отчёт публикуется во вторую вкладку вместо исходной.
     """
     service = AdvertInfoService()
     tokens = service.resolve_tokens(account)
@@ -76,9 +77,9 @@ async def advert_budget_async(account: str | None = None) -> None:
     if failed:
         raise RuntimeError(f"Бюджеты WB проверены не полностью для кабинетов {failed}.")
     if account is None:
-        publish_budgets(dict(zip(tokens, results, strict=True)))
+        publish_budgets(dict(zip(tokens, results, strict=True)), second_sheet=second_sheet)
 
 
-def advert_budget(account: str | None = None) -> None:
-    """Обновляет бюджеты WB в БД и при полном запуске публикует суммы по артикулам."""
-    asyncio.run(advert_budget_async(account))
+def advert_budget(account: str | None = None, *, second_sheet: bool = False) -> None:
+    """Обновляет бюджеты WB в БД и публикует полный отчёт в выбранную вкладку."""
+    asyncio.run(advert_budget_async(account, second_sheet=second_sheet))
