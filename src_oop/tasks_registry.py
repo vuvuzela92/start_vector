@@ -4,6 +4,7 @@ from typing import Any, Callable, Dict
 
 from src.modules.WB.reports.tasks import orders_report_today
 from src_oop.jobs.add_new_items.run import add_new_items_run, add_new_items_telegram_bot
+from src_oop.jobs.advert_info.budget import advert_budget
 from src_oop.jobs.advert_info.run import advert_info
 from src_oop.jobs.advert.run import advert_stat
 from src_oop.jobs.advert_spend.run import advert_spend
@@ -152,6 +153,10 @@ TASKS: Dict[str, Dict[str, Any]] = {
     "advert_info": {
         "func": smart_run(advert_info),
         "desc": "WB Advertising API → PostgreSQL `advert_campaigns_info`: обновление справочной информации о рекламных кампаниях",
+    },
+    "advert_budget": {
+        "func": smart_run(advert_budget),
+        "desc": "WB → advert_campaigns_budget и лист «Бюджеты РК» — бюджеты по артикулам",
     },
     "advert_spend": {
         "func": smart_run(advert_spend),

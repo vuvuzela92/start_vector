@@ -51,7 +51,8 @@ class AdvertInfoService:
         self.tokens_loader = tokens_loader or load_api_tokens
 
     async def run(self, account: str | None = None) -> AdvertInfoRunSummary:
-        tokens_by_account = self._resolve_tokens(account=account)
+        """Обновляет справочник по полным ответам WB и сообщает о сбоях отдельных кабинетов."""
+        tokens_by_account = self.resolve_tokens(account=account)
         summary = AdvertInfoRunSummary(accounts_total=len(tokens_by_account))
         semaphore = asyncio.Semaphore(MAX_CONCURRENT_ACCOUNTS)
 
@@ -74,14 +75,13 @@ class AdvertInfoService:
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
         account_payloads: list[dict] = []
-        for result in results:
+        for name, result in zip(tokens_by_account, results, strict=True):
             if isinstance(result, Exception):
                 logger.error(
-                    "Ошибка получения advert_info | error_type=%s | error=%s",
-                    type(result).__name__,
-                    result,
+                    "Справочник WB не обновлён для %s, продолжаем другие кабинеты | %s",
+                    name, type(result).__name__,
                 )
-                summary.warnings.append(str(result))
+                summary.warnings.append(type(result).__name__)
                 continue
 
             summary.accounts_processed += 1
@@ -121,6 +121,8 @@ class AdvertInfoService:
             summary.collapsed_duplicate_rows,
             summary.total_retry_count,
         )
+        if summary.failed_accounts or not tokens_by_account:
+            raise RuntimeError("Справочник рекламы WB обновлён не для всех кабинетов.")
         return summary
 
     async def _fetch_account(
@@ -137,7 +139,8 @@ class AdvertInfoService:
                 token=token,
             )
 
-    def _resolve_tokens(self, account: str | None) -> dict[str, str]:
+    def resolve_tokens(self, account: str | None) -> dict[str, str]:
+        """Выбирает кабинеты с доступом к справочнику и бюджетам рекламы WB."""
         loaded_tokens = self.tokens_loader()
         if not isinstance(loaded_tokens, Mapping):
             raise TypeError("load_api_tokens() должен возвращать Mapping account -> token.")

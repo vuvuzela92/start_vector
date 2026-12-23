@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 
 import numpy as np
 import pandas as pd
@@ -79,6 +80,8 @@ class AdvertInfoNormalizer:
         return normalized_df
 
     def _flatten_campaigns(self, account_payloads: list[dict]) -> list[dict]:
+        """Сохраняет первый артикул кампании и распределяет единую ставку по обеим зонам."""
+        updated_at = datetime.now(UTC)
         campaign_rows: list[dict] = []
         for account_data in account_payloads:
             if not account_data or "adverts" not in account_data:
@@ -89,23 +92,26 @@ class AdvertInfoNormalizer:
                 if not isinstance(advert, dict):
                     continue
 
-                nm_settings = advert.get("nm_settings", [{}])[0] if advert.get("nm_settings") else {}
-                bids = nm_settings.get("bids_kopecks", {}) if isinstance(nm_settings, dict) else {}
-                settings = advert.get("settings", {}) or {}
-                placements = settings.get("placements", {}) or {}
-
+                nm = (advert.get("nms") or [{}])[0]
+                bids = {bid["type"]: bid["value"] for bid in nm.get("bids") or []}
+                settings = advert["settings"]
+                placements = settings["placements"]
+                combined = "combined" in placements
                 campaign_rows.append(
                     {
                         "account": account_name,
-                        "campaign_id": advert.get("id"),
+                        "campaign_id": advert["advertId"],
+                        "status": advert["status"],
+                        "updated_at": updated_at,
                         "campaign_name": settings.get("name"),
-                        "bid_type": advert.get("bid_type"),
-                        "nm_id": nm_settings.get("nm_id") if isinstance(nm_settings, dict) else None,
-                        "search_bid": bids.get("search"),
-                        "recommendations_bid": bids.get("recommendations"),
-                        "payment_type": settings.get("payment_type"),
-                        "recommendations": placements.get("recommendations"),
-                        "search": placements.get("search"),
+                        # В v3 единая ставка определяется по общей зоне размещения.
+                        "bid_type": "unified" if combined else "manual",
+                        "nm_id": nm.get("nmId"),
+                        "search_bid": bids.get("search", bids.get("combined")),
+                        "recommendations_bid": bids.get("recommendation", bids.get("combined")),
+                        "payment_type": settings.get("paymentType"),
+                        "recommendations": combined or "recommendation" in placements,
+                        "search": combined or "search" in placements,
                         "created_at_campaign": advert.get("timestamps", {}).get("created"),
                     }
                 )
