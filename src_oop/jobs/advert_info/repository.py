@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 
 import pandas as pd
+from sqlalchemy import inspect, text
 
 from src_oop.core.database import Database
 from src_oop.jobs.advert_info.config import (
@@ -33,6 +34,7 @@ class AdvertInfoRepository:
         self.database_cls = database_cls
 
     def save(self, dataframe: pd.DataFrame) -> AdvertInfoSaveResult:
+        """Обновляет справочник по ID кампании, оставляя старые даты синхронизации неизвестными."""
         input_rows = len(dataframe.index)
         prepared_df, dropped_missing_key_rows = self._drop_rows_with_missing_keys(dataframe)
         rows_after_missing_keys_filter = len(prepared_df.index)
@@ -49,6 +51,18 @@ class AdvertInfoRepository:
                 collapsed_duplicate_rows=collapsed_duplicate_rows,
                 written_rows=0,
             )
+
+        engine = self.database_cls.get_engine()
+        inspector = inspect(engine)
+        if inspector.has_table(TABLE_NAME):
+            columns = {column["name"] for column in inspector.get_columns(TABLE_NAME)}
+            if not {"status", "updated_at"} <= columns:
+                with engine.begin() as connection:
+                    connection.execute(text(
+                        "ALTER TABLE advert_campaigns_info "
+                        "ADD COLUMN IF NOT EXISTS status BIGINT, "
+                        "ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ"
+                    ))
 
         self.database_cls.sync_data_to_postgres(
             table_name=TABLE_NAME,
