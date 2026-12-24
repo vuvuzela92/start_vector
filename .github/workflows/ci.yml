@@ -24,7 +24,7 @@ jobs:
           .venv/bin/python -m compileall -q main.py src src_oop tests
           test -x "$(pg_config --bindir)/initdb"
           echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
-      - name: Тесты и проверка новых падений
+      - name: Все тесты стандартного набора должны пройти
         env:
           # Реестр CLI строит пути к файлам уже при импорте.
           CREDS_DIR: ${{ runner.temp }}
@@ -33,22 +33,8 @@ jobs:
         run: |
           echo '{}' > "$RUNNER_TEMP/empty.json"
           status=0
-          .venv/bin/python -m pytest -q --tb=no --disable-warnings --junitxml="$RUNNER_TEMP/results.xml" > "$RUNNER_TEMP/tests.txt" 2>&1 || status=$?
-          if (( status > 1 )); then
-            grep -E '^ERROR (tests/|collecting tests/)' "$RUNNER_TEMP/tests.txt" | cut -d' ' -f1-3 || true
-            exit "$status"
-          fi
-          tail -1 "$RUNNER_TEMP/tests.txt"
-          if (( status == 1 )); then
-            awk '/^(FAILED|ERROR) / {print $1, $2}' "$RUNNER_TEMP/tests.txt" > "$RUNNER_TEMP/failures"
-            test -s "$RUNNER_TEMP/failures"
-            count=$(python3 -c 'import sys, xml.etree.ElementTree as ET
-          root = ET.parse(sys.argv[1])
-          print(len(root.findall(".//failure")) + len(root.findall(".//error")))' "$RUNNER_TEMP/results.xml")
-            test "$count" -eq "$(wc -l < "$RUNNER_TEMP/failures")"
-            cat "$RUNNER_TEMP/failures"
-            if grep -Fvx -f .github/known-failures.txt "$RUNNER_TEMP/failures"; then
-              exit 1
-            fi
-            echo "::warning::Есть известные падения тестов из main на 4afd08d"
-          fi
+          report="$RUNNER_TEMP/tests.txt"
+          .venv/bin/python -m pytest -q --tb=no --disable-warnings > "$report" 2>&1 || status=$?
+          awk '/^(FAILED|ERROR) tests\// {print $1, $2}' "$report"
+          grep -E '^[0-9]+ (failed|passed|error|skipped)' "$report" | tail -1 || true
+          exit "$status"

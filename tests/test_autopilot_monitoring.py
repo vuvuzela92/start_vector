@@ -32,7 +32,10 @@ from src_oop.jobs.autopilot.sheets_writer import MetricWriteResult
 
 @pytest.fixture(scope="session")
 def postgres_engine(tmp_path_factory):
-    """Поднимает временный PostgreSQL на localhost, не используя окружение рабочей БД."""
+    """Проверяет архив мониторинга на отдельном PostgreSQL без доступа к рабочей БД.
+
+    На Unix сокет создаётся в каталоге теста без прав на системный каталог.
+    """
     configured = os.getenv("MONITORING_TEST_POSTGRES_BIN")
     candidates = [Path(configured)] if configured else []
     if shutil.which("pg_ctl"):
@@ -66,6 +69,9 @@ def postgres_engine(tmp_path_factory):
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
     pg_ctl = str(binary / f"pg_ctl{suffix}")
+    server_options = f"-h 127.0.0.1 -p {port} -F"
+    if os.name == "posix":
+        server_options += f" -k '{root}'"
     engine = None
     try:
         subprocess.run(
@@ -79,7 +85,7 @@ def postgres_engine(tmp_path_factory):
                 "-t",
                 "30",
                 "-o",
-                f"-h 127.0.0.1 -p {port} -F",
+                server_options,
                 "start",
             ],
             check=True,
