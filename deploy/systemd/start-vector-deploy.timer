@@ -1,0 +1,10 @@
+[Unit]
+Description=Проверка обновлений start_vector
+
+[Timer]
+OnStartupSec=30s
+OnUnitInactiveSec=2min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

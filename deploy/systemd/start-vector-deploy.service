@@ -1,0 +1,9 @@
+[Unit]
+Description=Обновление start_vector после успешного CI
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/start_vector
+ExecStart=/bin/bash %h/.local/bin/start-vector-deploy
+TimeoutStartSec=10min
+UMask=0077
