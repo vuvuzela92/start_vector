@@ -9,7 +9,7 @@ import shutil
 import socket
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 from zoneinfo import ZoneInfo
@@ -172,6 +172,19 @@ class MemorySheet:
             self.lose_reply = False
             raise requests.Timeout("Ответ потерян после успешной записи")
 
+    def format(self, range_name: str, cell_format: dict[str, dict[str, str]]) -> None:
+        """Имитирует отображение числовых дат Sheets при повторной сверке архива."""
+        assert cell_format == {"numberFormat": {"type": "DATE", "pattern": "dd.mm.yyyy"}}
+        match = re.fullmatch(r"A(\d+):A(\d+)", range_name)
+        assert match is not None
+        start, end = map(int, match.groups())
+        assert 2 <= start <= end <= len(self.rows)
+        for row in self.rows[start - 1:end]:
+            if row and isinstance(row[0], int):
+                # В Sheets нулевой день соответствует 30 декабря 1899 года.
+                value = date(1899, 12, 30) + timedelta(days=row[0])
+                row[0] = value.strftime("%d.%m.%Y")
+
     def resize(self, rows):
         """Задаёт абсолютный размер, позволяющий безопасно повторить расширение листа."""
         self.row_count = rows
@@ -234,7 +247,7 @@ def test_parallel_capture_keeps_one_winner(archive):
     assert captured[0]["orders_sum"] in (100, 200)
 
 
-def test_migration_preserves_legacy_snapshots(archive):
+def test_migration_preserves_legacy_snapshots(archive: MonitoringSnapshotWriter) -> None:
     """Старая структура получает очередь доставки без изменения архивных значений."""
     with archive.engine.begin() as connection:
         connection.execute(
@@ -256,8 +269,9 @@ def test_migration_preserves_legacy_snapshots(archive):
     row = next(row for row in db_rows(archive) if row["snapshot_hour"] == 8)
     assert row["orders_sum"] == 150 and row["snapshot_at"] == moment(8, 1)
     assert row["delivery_status"] == "pending"
-    connect_memory(archive)
+    sheet = connect_memory(archive)
     assert archive.publish_pending().synced == 1
+    assert sheet.rows[1][:2] == ["19.10.2026", "08:00"]
     archive.migrate()
     assert archive.publish_pending().synced == 0
 
@@ -482,8 +496,8 @@ def test_read_retry_honors_quota_and_retry_after(monkeypatch):
     assert operation.call_count == 4
 
 
-def test_unit_reads_shifted_columns_in_two_requests():
-    """Смещённые колонки UNIT читаются пакетно, скидка сохраняется как доля."""
+def test_unit_reads_shifted_columns_in_two_requests() -> None:
+    """Проверяет пакетное чтение UNIT и пропуск отсутствующих метрик без подмены нулями."""
     tabs = GoogleTabs.__new__(GoogleTabs)
     tabs.sheet_title = Mock(row_count=20)
     tabs.sheet_title.row_values.return_value = [
@@ -498,7 +512,10 @@ def test_unit_reads_shifted_columns_in_two_requests():
         [["32%"], ["0"]],
         [["1250,50"], ["0"]],
     ]
-    remains, discounts, client_prices = AutopilotHourlyService._load_unit_metrics(tabs)
+    remains, discounts, client_prices, reviews, margins, comparison = (
+        AutopilotHourlyService._load_unit_metrics(tabs)
+    )
+    assert reviews == margins == comparison == {}
     assert remains == {123: 6772}
     assert discounts == {123: 0.32, 456: 0}
     assert client_prices == {123: 1250.5, 456: 0}

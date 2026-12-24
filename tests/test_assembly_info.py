@@ -19,15 +19,14 @@ def test_prepare_dataframe_applies_business_filters_and_converts_prices():
     assert result.iloc[0]["vendor_code"] == "wild123"
 
 
-def test_select_status_candidates_skips_only_known_terminal_orders():
+def test_select_status_candidates_skips_only_known_terminal_orders() -> None:
     """Проверяет, что инкрементальный режим не исключает активные задания."""
+    yesterday = pd.Timestamp.now(tz="Europe/Moscow") - pd.Timedelta(days=1)
     orders = pd.DataFrame(
         {
             "id": [1, 2, 3],
             "account": ["demo", "demo", "demo"],
-            "createdAt_msk": pd.to_datetime(
-                ["2026-09-22T12:00:00+03:00"] * 3
-            ),
+            "createdAt_msk": [yesterday] * 3,
         }
     )
     result = AssemblyInfoService._select_status_candidates(
@@ -40,15 +39,14 @@ def test_select_status_candidates_skips_only_known_terminal_orders():
     assert result == [2]
 
 
-def test_select_status_candidates_skips_orders_older_than_lookback():
+def test_select_status_candidates_skips_orders_older_than_lookback() -> None:
     """Проверяет, что задания старше настроенного окна не опрашиваются."""
+    now = pd.Timestamp.now(tz="Europe/Moscow")
     orders = pd.DataFrame(
         {
             "id": [1, 2],
             "account": ["demo", "demo"],
-            "createdAt_msk": pd.to_datetime(
-                ["2026-09-22T12:00:00+03:00", "2026-09-01T12:00:00+03:00"]
-            ),
+            "createdAt_msk": [now - pd.Timedelta(days=days) for days in (10, 12)],
         }
     )
     result = AssemblyInfoService._select_status_candidates(

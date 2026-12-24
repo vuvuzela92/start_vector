@@ -125,7 +125,8 @@ class PurchasePriceUpdateProcessorTests(unittest.TestCase):
         self.assertTrue(result.changed_rows.empty)
         self.assertEqual(11, result.prepared_rows.iloc[0]["price_per_item"])
 
-    def test_prepare_unit_state_detects_duplicate_business_keys(self) -> None:
+    def test_purchase_price_updates_all_matching_unit_rows(self) -> None:
+        """Проверяет перенос одной цены из БД во все строки Сопост с тем же wild."""
         unit_dataframe = build_unit_sheet_dataframe(
             values=[
                 ["wild", "Стоимость в закупке (руб.)", "Неизменяемая цена"],
@@ -136,8 +137,49 @@ class PurchasePriceUpdateProcessorTests(unittest.TestCase):
             data_row_index=1,
         )
 
-        with self.assertRaises(DuplicateBusinessKeyError):
-            prepare_unit_state(unit_dataframe)
+        db_dataframe = self._build_db_dataframe(
+            [
+                {
+                    "local_vendor_code": "wild1",
+                    "product_name": "Item 1",
+                    "price_per_item": 150,
+                }
+            ]
+        )
+        result = prepare_purchase_price_updates(
+            db_dataframe=db_dataframe,
+            unit_state=prepare_unit_state(unit_dataframe),
+            round_price=True,
+        )
+        self.assertEqual([2, 3], result.changed_rows["sheet_row_number"].tolist())
+        self.assertEqual([150, 150], result.changed_rows["price_per_item"].tolist())
+
+    def test_purchase_price_rejects_duplicate_database_keys(self) -> None:
+        """Не позволяет выбрать произвольную закупочную цену при дублях wild в БД."""
+        db_dataframe = self._build_db_dataframe(
+            [
+                {
+                    "local_vendor_code": "wild1",
+                    "product_name": "Item 1",
+                    "price_per_item": price,
+                }
+                for price in (100, 200)
+            ]
+        )
+        unit_dataframe = build_unit_sheet_dataframe(
+            values=[
+                ["wild", "Стоимость в закупке (руб.)", "Неизменяемая цена"],
+                ["wild1", "150", ""],
+            ],
+            header_row_index=0,
+            data_row_index=1,
+        )
+        with self.assertRaisesRegex(DuplicateBusinessKeyError, "wild1"):
+            prepare_purchase_price_updates(
+                db_dataframe=db_dataframe,
+                unit_state=prepare_unit_state(unit_dataframe),
+                round_price=True,
+            )
 
     def test_build_report_dataframe_formats_output_columns(self) -> None:
         unit_state = prepare_unit_state(

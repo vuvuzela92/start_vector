@@ -63,10 +63,11 @@ class BukhDocsParserTests(unittest.TestCase):
         )
 
     def test_parse_weekly_reports_normalizes_columns_and_numbers(self) -> None:
+        """Проверяет суммы отчёта WB и исключение служебных PDF из бухгалтерских строк."""
         file = ExtractedFile(
             account="acc1",
             doc_type="weekly-implementation-report",
-            path="doc.pdf",
+            path="weekly-implementation-report-1/Отчет №101.pdf",
             content=b"fake-pdf",
         )
 
@@ -91,7 +92,13 @@ class BukhDocsParserTests(unittest.TestCase):
 
         self.parser._extract_table_from_pdf = lambda _: table  # type: ignore[method-assign]
 
-        dataframe = self.parser.parse_weekly_reports([file])
+        attachment = ExtractedFile(
+            account="acc1",
+            doc_type=file.doc_type,
+            path="weekly-implementation-report-1/mchd.zip/Отчет №102.pdf",
+            content=b"attachment",
+        )
+        dataframe = self.parser.parse_weekly_reports([file, attachment])
 
         self.assertEqual(1, len(dataframe.index))
         self.assertEqual(

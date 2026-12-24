@@ -157,6 +157,7 @@ def test_prepare_accounting_category_dataframe_raises_on_wild_conflict() -> None
             "wild": ["wild100", "wild100", "wild200"],
             "предмет": ["Весы", "Блендеры", "Вафельницы"],
             "3 квартал, шт 2026": ["300", "300", ""],
+            "4 квартал, шт 2026": ["450", "450", ""],
             "цена продажная плановая": ["1000", "1000", ""],
         }
     )
@@ -184,6 +185,7 @@ def test_build_accounting_category_payload_preserves_created_at() -> None:
             "wild": ["wild100", "wild200"],
             "subject_name": ["Весы", "Блендеры"],
             "quarter_3_units_2026": [100.0, None],
+            "quarter_4_units_2026": [150.0, None],
             "plan_price": [1234.56, None],
         }
     )
@@ -210,6 +212,9 @@ def test_build_accounting_category_payload_preserves_created_at() -> None:
         payload_dataframe["wild"] == "wild100", "quarter_3_units_2026"
     ].iloc[0] == 100.0
     assert payload_dataframe.loc[
+        payload_dataframe["wild"] == "wild100", "quarter_4_units_2026"
+    ].iloc[0] == 150.0
+    assert payload_dataframe.loc[
         payload_dataframe["wild"] == "wild100", "plan_price"
     ].iloc[0] == 1234.56
     assert pd.isna(
@@ -227,14 +232,11 @@ def test_build_accounting_category_payload_preserves_created_at() -> None:
     )
 
 
-def test_prepare_accounting_category_dataframe_divides_3q_units_by_three() -> None:
-    """Проверяет расчет среднемесячного значения из поля `3 квартал, шт 2026`.
+def test_prepare_accounting_category_dataframe_divides_quarter_units_by_three() -> None:
+    """Проверяет среднемесячный план справочника для III и IV кварталов 2026 года.
 
-    Бизнес-сценарий:
-    справочник учетной категории должен хранить для 3 квартала 2026 значение
-    на месяц, а не весь квартал. Поэтому непустой квартальный план делится на
-    3, округляется до 2 знаков после запятой, а пустое значение остается
-    `NULL`.
+    План каждого квартала делится на три с округлением до двух знаков.
+    Отсутствие плана сохраняется как NULL.
     """
 
     source_dataframe = pd.DataFrame(
@@ -242,6 +244,7 @@ def test_prepare_accounting_category_dataframe_divides_3q_units_by_three() -> No
             "wild": ["wild100", "wild200"],
             "предмет": ["Весы", "Блендеры"],
             "3 квартал, шт 2026": ["20000", ""],
+            "4 квартал, шт 2026": ["10000", ""],
             "цена продажная плановая": ["6512052", ""],
         }
     )
@@ -252,6 +255,14 @@ def test_prepare_accounting_category_dataframe_divides_3q_units_by_three() -> No
     assert prepared_dataframe.loc[
         prepared_dataframe["wild"] == "wild100", "quarter_3_units_2026"
     ].iloc[0] == 6666.67
+    assert prepared_dataframe.loc[
+        prepared_dataframe["wild"] == "wild100", "quarter_4_units_2026"
+    ].iloc[0] == 3333.33
+    assert pd.isna(
+        prepared_dataframe.loc[
+            prepared_dataframe["wild"] == "wild200", "quarter_4_units_2026"
+        ].iloc[0]
+    )
     assert prepared_dataframe.loc[
         prepared_dataframe["wild"] == "wild100", "plan_price"
     ].iloc[0] == 6512052.00
@@ -281,6 +292,7 @@ def test_prepare_accounting_category_dataframe_maps_missing_price_marker_to_null
             "wild": ["wild100"],
             "предмет": ["Весы"],
             "3 квартал, шт 2026": ["300"],
+            "4 квартал, шт 2026": ["450"],
             "цена продажная плановая": ["нет цены"],
         }
     )
