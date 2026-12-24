@@ -25,7 +25,13 @@ jobs:
           test -x "$(pg_config --bindir)/initdb"
           echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
       - name: Тесты и проверка новых падений
+        env:
+          # Реестр CLI строит пути к файлам уже при импорте.
+          CREDS_DIR: ${{ runner.temp }}
+          CREDS_FILE: empty.json
+          TOKENS_FILE: empty.json
         run: |
+          echo '{}' > "$RUNNER_TEMP/empty.json"
           status=0
           .venv/bin/python -m pytest -q --tb=no --disable-warnings --junitxml="$RUNNER_TEMP/results.xml" > "$RUNNER_TEMP/tests.txt" 2>&1 || status=$?
           if (( status > 1 )); then
