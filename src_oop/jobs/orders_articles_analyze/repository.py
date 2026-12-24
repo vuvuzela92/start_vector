@@ -160,6 +160,8 @@ class ArticleAnalyzeRepository:
         Предварительная условная прибыль от продаж здесь использует только
         финансовые данные; итоговая прибыль будет пересчитана после привязки
         финансового отчёта к аккаунту товара.
+        Запрос выполняется без параллельных воркеров PostgreSQL, чтобы снизить
+        потребность в разделяемой памяти при историческом пересчёте.
         """
         logger.info(
             "Начато выполнение запроса общей статистики | method=get_general_stat | days_ago=%s | days_to=%s",
@@ -424,7 +426,10 @@ class ArticleAnalyzeRepository:
                 WHERE DATE(hs.transaction_date) BETWEEN CURRENT_DATE - INTERVAL '{days_ago} days' AND CURRENT_DATE - INTERVAL '{days_to} days'
             ) hs ON hs.wild = a.local_vendor_code AND hs.transaction_date = b.date
             ORDER BY b."date" DESC, orders_sum_rub DESC;""")
-        df = Database.read_sql_to_dataframe(query)
+        # Настройка действует только в этой транзакции, а не на всём пуле.
+        with Database.get_engine().begin() as connection:
+            connection.execute(text("SET LOCAL max_parallel_workers_per_gather = 0"))
+            df = pd.read_sql(query, connection)
         logger.info(
             "Запрос общей статистики выполнен | method=get_general_stat | rows=%s | columns=%s",
             len(df.index),

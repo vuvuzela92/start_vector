@@ -296,18 +296,12 @@ WITH financials AS (
             ELSE 0
         END) AS loyalty_discount_compensation,
         SUM(CASE
-            WHEN f.doc_type_name = 'Продажа' THEN COALESCE(f.cashback_amount, 0)
             WHEN f.doc_type_name = 'Возврат' THEN -COALESCE(f.cashback_amount, 0)
-            WHEN f.supplier_oper_name = 'Сумма баллов, удержанных в рамках акции "Баллы за отзывы"'
-                THEN COALESCE(f.cashback_amount, 0)
-            ELSE 0
+            ELSE COALESCE(f.cashback_amount, 0)
         END) AS loyalty_points_withheld,
         SUM(CASE
-            WHEN f.doc_type_name = 'Продажа'
-                THEN COALESCE(f.cashback_commission_change, 0)
-            WHEN f.doc_type_name = 'Возврат'
-                THEN -COALESCE(f.cashback_commission_change, 0)
-            ELSE 0
+            WHEN f.doc_type_name = 'Возврат' THEN -COALESCE(f.cashback_commission_change, 0)
+            ELSE COALESCE(f.cashback_commission_change, 0)
         END) AS loyalty_program_cost,
         SUM(COALESCE(f.payment_schedule, 0)) AS payment_schedule_adjustment,
         SUM(COALESCE(f.additional_payment, 0)) AS wb_reward_adjustment,
@@ -341,20 +335,12 @@ WITH financials AS (
             - SUM(f.deduction)
             - SUM(COALESCE(f.acceptance, 0))
             - SUM(CASE
-                WHEN f.doc_type_name = 'Продажа'
-                    THEN COALESCE(f.cashback_amount, 0)
-                WHEN f.doc_type_name = 'Возврат'
-                    THEN -COALESCE(f.cashback_amount, 0)
-                WHEN f.supplier_oper_name = 'Сумма баллов, удержанных в рамках акции "Баллы за отзывы"'
-                    THEN COALESCE(f.cashback_amount, 0)
-                ELSE 0
+                WHEN f.doc_type_name = 'Возврат' THEN -COALESCE(f.cashback_amount, 0)
+                ELSE COALESCE(f.cashback_amount, 0)
             END)
             - SUM(CASE
-                WHEN f.doc_type_name = 'Продажа'
-                    THEN COALESCE(f.cashback_commission_change, 0)
-                WHEN f.doc_type_name = 'Возврат'
-                    THEN -COALESCE(f.cashback_commission_change, 0)
-                ELSE 0
+                WHEN f.doc_type_name = 'Возврат' THEN -COALESCE(f.cashback_commission_change, 0)
+                ELSE COALESCE(f.cashback_commission_change, 0)
             END)
             - SUM(COALESCE(f.payment_schedule, 0))
             - SUM(COALESCE(f.additional_payment, 0)) AS total_to_pay,

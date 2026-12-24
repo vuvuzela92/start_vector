@@ -112,14 +112,14 @@ fin_payout AS (
         SUM(COALESCE(f.penalty, 0)) AS penalties,
         SUM(COALESCE(f.additional_payment, 0)) AS wb_reward_adjustment,
         SUM(COALESCE(f.payment_schedule, 0)) AS payment_schedule_adjustment,
-        SUM(CASE WHEN f.doc_type_name = 'Продажа' THEN COALESCE(f.cashback_amount, 0)
-                 WHEN f.doc_type_name = 'Возврат' THEN -COALESCE(f.cashback_amount, 0)
-                 WHEN f.supplier_oper_name = 'Сумма баллов, удержанных в рамках акции "Баллы за отзывы"'
-                     THEN COALESCE(f.cashback_amount, 0)
-                 ELSE 0 END) AS loyalty_points_withheld,
-        SUM(CASE WHEN f.doc_type_name = 'Продажа' THEN COALESCE(f.cashback_commission_change, 0)
-                 WHEN f.doc_type_name = 'Возврат' THEN -COALESCE(f.cashback_commission_change, 0)
-                 ELSE 0 END) AS loyalty_program_cost
+        SUM(CASE
+            WHEN f.doc_type_name = 'Возврат' THEN -COALESCE(f.cashback_amount, 0)
+            ELSE COALESCE(f.cashback_amount, 0)
+        END) AS loyalty_points_withheld,
+        SUM(CASE
+            WHEN f.doc_type_name = 'Возврат' THEN -COALESCE(f.cashback_commission_change, 0)
+            ELSE COALESCE(f.cashback_commission_change, 0)
+        END) AS loyalty_program_cost
     FROM fin_reports_full f
     WHERE f.report_type IN (1, 2)
     GROUP BY f.account, f.date_to
