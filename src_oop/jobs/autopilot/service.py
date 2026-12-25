@@ -204,8 +204,10 @@ class AutopilotHourlyService:
 
         adv_spend: MetricValues = {}
         calculation_metrics: dict[str, MetricValues] = {}
+        cometa_received = False
         try:
             adv_spend = await self.cometa_client.fetch_today_spend(articles=articles)
+            cometa_received = True
             summary.cometa_rows = len(adv_spend)
             db_calculation_failed = False
             try:
@@ -252,9 +254,20 @@ class AutopilotHourlyService:
         except Exception as error:
             summary.monitoring_capture_status = "incomplete"
             logger.warning(
-                "Исходные данные финансового среза не получены; мониторинг пропущен, "
-                "остальные метрики продолжаются: error_type=%s", type(error).__name__,
+                "Полный финансовый срез не получен; при недоступности Cometa "
+                "сохраним только заказы, остальные метрики продолжаются: error_type=%s",
+                type(error).__name__,
             )
+            if not cometa_received:
+                summary.monitoring_capture_status = self._write_monitoring_snapshot(
+                    orders_sum=orders_sum_values,
+                    orders_count=today_orders_metrics["orders_count"],
+                    adv_spend=None,
+                    profit_by_cond_orders=None,
+                    collection_started=collection_started,
+                    report_date=report_date,
+                    articles=articles,
+                )
         self._publish_monitoring(summary)
 
         advert_metrics: dict[str, MetricValues] = {}
@@ -397,17 +410,18 @@ class AutopilotHourlyService:
     def _write_monitoring_snapshot(
         orders_sum: MetricValues,
         orders_count: MetricValues,
-        adv_spend: MetricValues,
-        profit_by_cond_orders: MetricValues,
+        adv_spend: MetricValues | None,
+        profit_by_cond_orders: MetricValues | None,
         collection_started: datetime,
         report_date: date,
         articles: list[int],
     ) -> str:
         """Сохраняет полный финансовый срез в архив без зависимости от записи ПУ.
 
-        Расчёт прибыли покрывает все полученные заказы. Пустой успешный ответ
-        источника допустим, пустой список артикулов ПУ нет. Исторический запуск
-        и сбор через полночь не создают смешанный срез. Ошибка архива не отменяет ПУ.
+        Полный срез требует расходы Cometa и прибыль по всем заказам; при
+        недоступной Cometa архивируется только сумма и количество заказов,
+        без ложных нулей расходов и прибыли. Исторический запуск и сбор через
+        полночь не создают смешанный срез. Ошибка архива не отменяет ПУ.
         """
         captured_at = datetime.now(ZoneInfo("Europe/Moscow"))
         if report_date != captured_at.date() or collection_started.date() != captured_at.date():
@@ -418,9 +432,11 @@ class AutopilotHourlyService:
             return "skipped_hour"
         valid = (
             bool(articles)
-            and set(orders_count) == set(orders_sum) == set(profit_by_cond_orders)
+            and ((adv_spend is None) == (profit_by_cond_orders is None))
+            and set(orders_count) == set(orders_sum)
+            and (profit_by_cond_orders is None or set(orders_count) == set(profit_by_cond_orders))
             and set(orders_count).issubset(articles)
-            and set(adv_spend).issubset(articles)
+            and (adv_spend is None or set(adv_spend).issubset(articles))
         )
         if not valid:
             logger.warning("Исходные данные среза неполны; мониторинг пропущен, ПУ продолжается.")
@@ -429,6 +445,13 @@ class AutopilotHourlyService:
             count = AutopilotHourlyService._sum_metric(orders_count)
             if any(float(value) < 0 or not float(value).is_integer() for value in orders_count.values()):
                 raise ValueError("Некорректное количество заказов в срезе.")
+            if adv_spend is None and profit_by_cond_orders is None:
+                saved = MonitoringSnapshotWriter().upsert_partial_snapshot(
+                    orders_sum=AutopilotHourlyService._sum_metric(orders_sum),
+                    orders_count=int(count),
+                    snapshot_at=captured_at,
+                )
+                return "partial_saved" if saved else "existing"
             saved = MonitoringSnapshotWriter().upsert_snapshot(
                 orders_sum=AutopilotHourlyService._sum_metric(orders_sum),
                 orders_count=int(count),

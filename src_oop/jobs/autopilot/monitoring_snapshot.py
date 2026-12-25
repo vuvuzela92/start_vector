@@ -106,6 +106,48 @@ class MonitoringSnapshotWriter:
             )
         return saved
 
+    def upsert_partial_snapshot(
+        self,
+        orders_sum: float,
+        orders_count: int,
+        snapshot_at: datetime,
+    ) -> bool:
+        """Сохраняет заказы часа при недоступности Cometa без ложных нулей расходов.
+
+        Частичный срез заменяет только unavailable; полный успешный срез
+        сохраняет приоритет, а следующий полный запуск может дополнить час.
+        """
+        if snapshot_at.tzinfo is None:
+            raise ValueError("Для среза мониторинга требуется время с часовым поясом.")
+        snapshot_at = snapshot_at.astimezone(self._MOSCOW_TIMEZONE)
+        if orders_count < 0 or int(orders_count) != orders_count:
+            raise ValueError("Количество заказов должно быть целым неотрицательным.")
+        saved = self._upsert_by_key(
+            snapshot_date=snapshot_at.date(),
+            snapshot_hour=snapshot_at.hour,
+            snapshot_at=snapshot_at,
+            orders_sum=orders_sum,
+            orders_count=orders_count,
+            adv_spend=None,
+            profit_by_cond_orders=None,
+            snapshot_status="captured_partial",
+        )
+        logger.info(
+            "Мониторинг: %s | date=%s hour=%s",
+            "частичный срез заказов сохранён, ожидает публикации"
+            if saved else "срез этого часа уже сохранён",
+            snapshot_at.date(), snapshot_at.hour,
+        )
+        try:
+            self._mark_missing_hours(snapshot_at)
+        except Exception as error:
+            logger.warning(
+                "Не удалось отметить пропуски мониторинга; частичный срез сохранён, "
+                "сценарий продолжается: error_type=%s",
+                type(error).__name__,
+            )
+        return saved
+
     def upsert_daily_snapshot(
         self,
         report_date: date,
@@ -154,14 +196,16 @@ class MonitoringSnapshotWriter:
         snapshot_at: datetime,
         orders_sum: float,
         orders_count: int,
-        adv_spend: float,
-        profit_by_cond_orders: float,
+        adv_spend: float | None,
+        profit_by_cond_orders: float | None,
         replace_captured: bool = False,
+        snapshot_status: str = "captured",
     ) -> bool:
         """Атомарно сохраняет срез по явному ключу даты и часа.
 
         Общий путь защищает правило первого успешного среза и используется как
-        для hourly-часов, так и для дневного 24-го часа.
+        для hourly-часов, так и для дневного 24-го часа. Частичный срез
+        заменяется полным, но не наоборот; отсутствие расходов хранится NULL.
         """
         params = {
             "snapshot_date": snapshot_date,
@@ -169,9 +213,13 @@ class MonitoringSnapshotWriter:
             "snapshot_at": snapshot_at,
             "orders_sum": self._money(orders_sum),
             "orders_count": orders_count,
-            "adv_spend": self._money(adv_spend),
-            "profit_by_cond_orders": self._money(profit_by_cond_orders),
+            "adv_spend": self._money(adv_spend) if adv_spend is not None else None,
+            "profit_by_cond_orders": (
+                self._money(profit_by_cond_orders)
+                if profit_by_cond_orders is not None else None
+            ),
             "replace_captured": replace_captured,
+            "snapshot_status": snapshot_status,
         }
         with self.engine.begin() as connection:
             return (
@@ -184,7 +232,7 @@ class MonitoringSnapshotWriter:
                 ) VALUES (
                     :snapshot_date, :snapshot_hour, :snapshot_at, :orders_sum,
                     :orders_count, :adv_spend, :profit_by_cond_orders,
-                    'captured', NULL, 'pending'
+                    :snapshot_status, NULL, 'pending'
                 )
                 ON CONFLICT (snapshot_date, snapshot_hour) DO UPDATE SET
                     snapshot_at = EXCLUDED.snapshot_at,
@@ -192,10 +240,12 @@ class MonitoringSnapshotWriter:
                     orders_count = EXCLUDED.orders_count,
                     adv_spend = EXCLUDED.adv_spend,
                     profit_by_cond_orders = EXCLUDED.profit_by_cond_orders,
-                    snapshot_status = 'captured', recovery_note = NULL,
+                    snapshot_status = EXCLUDED.snapshot_status, recovery_note = NULL,
                     delivery_status = 'pending', synced_at = NULL,
                     last_delivery_error = NULL, saved_at = NOW()
                 WHERE {self._DATABASE_TABLE}.snapshot_status = 'unavailable'
+                    OR ({self._DATABASE_TABLE}.snapshot_status = 'captured_partial'
+                        AND :snapshot_status = 'captured')
                     OR :replace_captured = TRUE
                 RETURNING snapshot_hour
             """),
@@ -250,7 +300,7 @@ class MonitoringSnapshotWriter:
             )
 
     def publish_pending(self) -> MonitoringPublishResult:
-        """Доставляет captured всех дат порциями по 100 под общей блокировкой.
+        """Доставляет полные и частичные срезы всех дат под общей блокировкой.
 
         Транзакционная advisory-блокировка освобождается также при обрыве БД.
         После сбоя между Sheets и commit повторная сверка находит ту же строку.
@@ -275,10 +325,11 @@ class MonitoringSnapshotWriter:
                         dict(row)
                         for row in connection.execute(
                             text(f"""
-                        SELECT snapshot_date, snapshot_hour, orders_sum,
+                        SELECT snapshot_date, snapshot_hour, snapshot_status, orders_sum,
                             adv_spend, profit_by_cond_orders
                         FROM {self._DATABASE_TABLE}
-                        WHERE snapshot_status = 'captured' AND delivery_status = 'pending'
+                        WHERE snapshot_status IN ('captured', 'captured_partial')
+                            AND delivery_status = 'pending'
                             AND (snapshot_date, snapshot_hour) > (CAST(:day AS DATE), :hour)
                         ORDER BY snapshot_date, snapshot_hour
                         LIMIT :batch_size
@@ -344,7 +395,7 @@ class MonitoringSnapshotWriter:
                 synced_at = CASE WHEN :error IS NULL THEN NOW() ELSE NULL END,
                 last_delivery_error = :error
             WHERE snapshot_date = :day AND snapshot_hour = :hour
-                AND snapshot_status = 'captured'
+                AND snapshot_status IN ('captured', 'captured_partial')
         """),
             [
                 {"day": row["snapshot_date"], "hour": row["snapshot_hour"], "error": error}
@@ -356,8 +407,9 @@ class MonitoringSnapshotWriter:
         """Сверяет ключи и суммы, сохраняя ручные значения и обнаруживая дубли.
 
         Читаем A:B и только C:E проверяемых строк. Пустую строку с существующим
-        ключом можно заполнить; частично заполненные или отличающиеся суммы
-        требуют разбора. Новая дата передаётся числом Sheets, чтобы месячные
+        ключом можно заполнить; отличающиеся суммы требуют разбора. Пустые
+        расходы и прибыль частичного среза остаются пустыми, а не нулями.
+        Новая дата передаётся числом Sheets, чтобы месячные
         формулы работали как с датой, а не с текстовым ключом архива.
         """
         sheet = self._connect_sheet().sheet_title
@@ -383,7 +435,7 @@ class MonitoringSnapshotWriter:
                         (row["snapshot_date"] - _SHEETS_DATE_ORIGIN).days,
                         key[1],
                         *[
-                            float(self._money(row[name]))
+                            float(self._money(row[name])) if row[name] is not None else ""
                             for name in (
                                 "orders_sum",
                                 "adv_spend",
@@ -393,6 +445,7 @@ class MonitoringSnapshotWriter:
                     ],
                     "state": "duplicate" if len(matches) > 1 else "missing",
                     "existing_key": bool(matches),
+                    "snapshot_status": row["snapshot_status"],
                     "actual": [],
                 }
             )
@@ -413,9 +466,11 @@ class MonitoringSnapshotWriter:
             if not any(value not in (None, "") for value in actual):
                 continue
             try:
-                equal = len(actual) == 3 and all(
-                    self._money(value) == self._money(expected)
-                    for value, expected in zip(actual, plan["values"][2:], strict=True)
+                padded = (actual + [""] * 3)[:3]
+                equal = all(
+                    value == expected if expected == ""
+                    else self._money(value) == self._money(expected)
+                    for value, expected in zip(padded, plan["values"][2:], strict=True)
                 )
             except (ValueError, TypeError):
                 equal = False
@@ -427,7 +482,8 @@ class MonitoringSnapshotWriter:
 
         Если предыдущая попытка записала строку, но потеряла ответ, новая
         попытка узнает ключ и подтвердит её. Конфликты обычных часов не
-        перезаписываются; для закрытого дня строка 24:00 обновляется из
+        перезаписываются, кроме дополнения ранее частичного среза; для
+        закрытого дня строка 24:00 обновляется из
         PostgreSQL, поскольку этот источник является достоверным итогом.
         После записи задаём колонке A формат даты; до этого доставка не
         подтверждается, поэтому неуспешное форматирование будет повторено.
@@ -439,7 +495,14 @@ class MonitoringSnapshotWriter:
         overwrite_conflicts = {
             plan["row"]
             for plan in plans
-            if plan["state"] == "conflict" and plan["key"][1] == "24:00"
+            if plan["state"] == "conflict" and (
+                plan["key"][1] == "24:00"
+                or (
+                    plan["snapshot_status"] == "captured"
+                    and all(value in (None, "") for value in plan["actual"][1:])
+                    and plan["existing_key"]
+                )
+            )
         }
         updates = [
             {"range": f"A{plan['row']}:E{plan['row']}", "values": [plan["values"]]}
@@ -507,7 +570,10 @@ class MonitoringSnapshotWriter:
                 """)
                     ).mappings()
                 ]
-        captured = [row for row in rows if row["snapshot_status"] == "captured"]
+        captured = [
+            row for row in rows
+            if row["snapshot_status"] in ("captured", "captured_partial")
+        ]
         for start in range(0, len(captured), self._BATCH_SIZE):
             plans = self._connect_sheet().execute_with_retry(
                 "сверка архива мониторинга",
@@ -524,7 +590,7 @@ class MonitoringSnapshotWriter:
                 "state": "unavailable",
             }
             for row in rows
-            if row["snapshot_status"] != "captured"
+            if row["snapshot_status"] == "unavailable"
         )
         return report
 

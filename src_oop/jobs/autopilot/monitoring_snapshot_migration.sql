@@ -28,3 +28,7 @@ ALTER TABLE autopilot_hourly_snapshots
 CREATE INDEX IF NOT EXISTS ix_autopilot_snapshots_pending
     ON autopilot_hourly_snapshots (snapshot_date, snapshot_hour)
     WHERE snapshot_status = 'captured' AND delivery_status = 'pending';
+-- Частичные срезы заказов доставляются тем же механизмом, что и полные.
+CREATE INDEX IF NOT EXISTS ix_autopilot_snapshots_pending_partial
+    ON autopilot_hourly_snapshots (snapshot_date, snapshot_hour)
+    WHERE snapshot_status = 'captured_partial' AND delivery_status = 'pending';

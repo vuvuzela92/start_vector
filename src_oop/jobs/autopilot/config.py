@@ -20,7 +20,7 @@ unit_gs = {
 FUNNEL_URL = "https://seller-analytics-api.wildberries.ru/api/analytics/v3/sales-funnel/products"
 WB_PRICES_URL = "https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter"
 WB_CARD_DETAIL_URL = "https://card.wb.ru/cards/v4/detail"
-COMETA_AUTOPILOTS_URL = "https://api.e-comet.io/v1/autopilots"
+COMETA_AUTOPILOTS_URL = "https://api.e-comet.io/v2/autopilots"
 
 REQUEST_TIMEOUT_SECONDS = 30
 MAX_RETRIES = 5
