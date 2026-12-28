@@ -596,8 +596,8 @@ class ArticleAnalyzeRepository:
         Приоритет имеет единственный артикул с показами или кликами в день
         списания. Если дневной активности нет или она неоднозначна, применяется
         единственный лидер кампании за календарный год при активности не менее
-        7 дней и доле не менее 95% как показов, так и кликов. Неоднозначные
-        расходы не распределяются по артикулам.
+        7 дней и доле не менее 95% как показов, так и кликов. Год лидера
+        определяется датой списания; неоднозначные расходы не распределяются.
         """
         logger.info(
             "Начато выполнение запроса рекламной статистики | method=get_adv_stat | days_ago=%s | days_to=%s",
@@ -650,6 +650,7 @@ class ArticleAnalyzeRepository:
                 SELECT
                     campaign_id,
                     article_id,
+                    spend_year,
                     COUNT(*) FILTER (WHERE clicks > 0 OR views > 0) AS active_days,
                     SUM(views) AS views,
                     SUM(clicks) AS clicks
@@ -658,30 +659,32 @@ class ArticleAnalyzeRepository:
                         campaign_id,
                         article_id,
                         date,
+                        DATE_TRUNC('year', date)::date AS spend_year,
                         SUM(COALESCE(clicks, 0)) AS clicks,
                         SUM(COALESCE("views", 0)) AS views
                     FROM advert_stat
-                    WHERE date >= DATE_TRUNC('year', CURRENT_DATE)::date
-                      AND date < (DATE_TRUNC('year', CURRENT_DATE) + INTERVAL '1 year')::date
+                    WHERE DATE_TRUNC('year', date)::date IN (
+                        SELECT DISTINCT DATE_TRUNC('year', date)::date FROM spend_agg
+                    )
                       AND article_id > 0
                     GROUP BY campaign_id, article_id, date
                 ) annual_daily
-                GROUP BY campaign_id, article_id
+                GROUP BY campaign_id, article_id, spend_year
             ),
             ranked_year AS (
                 SELECT
                     y.*,
-                    COUNT(*) OVER (PARTITION BY campaign_id) AS article_count,
-                    SUM(views) OVER (PARTITION BY campaign_id) AS total_views,
-                    SUM(clicks) OVER (PARTITION BY campaign_id) AS total_clicks,
+                    COUNT(*) OVER (PARTITION BY campaign_id, spend_year) AS article_count,
+                    SUM(views) OVER (PARTITION BY campaign_id, spend_year) AS total_views,
+                    SUM(clicks) OVER (PARTITION BY campaign_id, spend_year) AS total_clicks,
                     ROW_NUMBER() OVER (
-                        PARTITION BY campaign_id
+                        PARTITION BY campaign_id, spend_year
                         ORDER BY active_days DESC, views DESC, clicks DESC, article_id
                     ) AS position
                 FROM year_activity y
             ),
             year_choice AS (
-                SELECT campaign_id, article_id
+                SELECT campaign_id, spend_year, article_id
                 FROM ranked_year
                 WHERE position = 1
                   AND (
@@ -704,6 +707,7 @@ class ArticleAnalyzeRepository:
                   ON d.campaign_id = s.campaign_id AND d.date = s.date
                 LEFT JOIN year_choice y
                   ON y.campaign_id = s.campaign_id
+                 AND y.spend_year = DATE_TRUNC('year', s.date)::date
                 WHERE d.article_id IS NOT NULL OR y.article_id IS NOT NULL
             ),
             stat_by_article AS (
