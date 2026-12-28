@@ -83,6 +83,15 @@ class AutopilotDailyService:
         writer = AutopilotDailySheetsWriter(autopilot_connector.sheet_title)
         writer.apply_percentage_format()
         articles = writer.read_articles()
+        try:
+            disabled_articles = self.repository.fetch_disabled_card_articles()
+            writer.disable_campaigns_for_closed_cards(disabled_articles)
+        except Exception as error:
+            logger.warning(
+                "Не удалось выключить РК закрытых карточек в ПУ, "
+                "остальная дневная выгрузка продолжается: error_type=%s",
+                type(error).__name__,
+            )
         summary.articles_total = len(articles)
         self._save_daily_monitoring_snapshots(
             monitoring_writer,

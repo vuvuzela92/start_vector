@@ -454,6 +454,26 @@ class AutopilotDailyRepository:
         logger.info("Исторические средние позиции загружены из PostgreSQL: rows=%s", len(values))
         return ordered
 
+    def fetch_disabled_card_articles(self) -> set[int]:
+        """Возвращает артикулы, которым нужно выключить РК в дневном ПУ.
+
+        Для каждого артикула используется последний статус карточки.
+        При одинаковом времени приоритет имеет запись с большим id.
+        """
+        rows = self.database_cls.read_sql_to_dict(
+            """
+            SELECT nm_id
+            FROM (
+                SELECT DISTINCT ON (nm_id) nm_id, status
+                FROM card_status
+                WHERE nm_id IS NOT NULL
+                ORDER BY nm_id, updated_at DESC NULLS LAST, id DESC
+            ) AS latest
+            WHERE lower(trim(status)) IN ('closed', 'trashed', 'deleted')
+            """
+        )
+        return {int(row["nm_id"]) for row in rows}
+
     def fetch_vendor_codes_info(self, articles: list[int] | None = None) -> dict[int, dict[str, object]]:
         """Читает справочные поля артикула для колонок A:D в ПУ.
 

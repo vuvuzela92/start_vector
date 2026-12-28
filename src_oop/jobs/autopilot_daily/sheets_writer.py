@@ -91,6 +91,33 @@ class AutopilotDailySheetsWriter:
                     type(error).__name__,
                 )
 
+    def disable_campaigns_for_closed_cards(self, article_ids: set[int]) -> int:
+        """Выключает РК закрытых карточек в строках ПУ по артикулу.
+
+        Меняет только ячейки переключателя для найденных артикулов.
+        Остальные ручные настройки рекламы сохраняются.
+        """
+        if not article_ids:
+            return 0
+        headers = self.worksheet.row_values(DAILY_SHEET.source_header_row)
+        header = "Включить РК? 0-выкл 1-вкл ✍"
+        normalize = lambda value: " ".join(str(value).replace("\ufe0f", "").split())
+        matches = [index for index, value in enumerate(headers, 1) if normalize(value) == header]
+        if len(matches) != 1:
+            raise ValueError("В ПУ не найден однозначный столбец переключателя РК.")
+        column = matches[0]
+        articles = self.worksheet.col_values(DAILY_SHEET.articles_column_index)
+        updates = []
+        for row_number, value in enumerate(articles, 1):
+            if row_number < self.values_first_row:
+                continue
+            article = str(value).strip()
+            if article.isdigit() and int(article) in article_ids:
+                updates.append({"range": rowcol_to_a1(row_number, column), "values": [[0]]})
+        if updates:
+            self.worksheet.batch_update(updates, value_input_option="RAW")
+        logger.info("Переключатели РК закрытых карточек выключены в ПУ: rows=%s", len(updates))
+        return len(updates)
     def read_articles(self) -> list[int]:
         """Читает артикула ПУ в пользовательском порядке.
 
