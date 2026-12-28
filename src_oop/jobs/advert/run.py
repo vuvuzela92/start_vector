@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from src_oop.jobs.advert.service import AdvertStatsRunSummary, AdvertStatsService
 
@@ -43,13 +43,19 @@ def _resolve_period(
     date_from: date | str | None,
     date_to: date | str | None,
 ) -> tuple[date, date]:
-    """Разрешает даты по умолчанию во вчера и проверяет порядок бизнес-периода отчёта."""
+    """Выбирает вчера и сегодня по Москве для почасового обновления рекламы.
+
+    Повторная загрузка вчерашнего дня учитывает поздние уточнения WB, а текущий
+    день делает доступной оперативную статистику. Явные даты сохраняются без
+    изменений; обратный диапазон запрещён, чтобы не пропустить данные молча.
+    """
     resolved_date_from = _coerce_date(date_from, "date_from")
     resolved_date_to = _coerce_date(date_to, "date_to")
 
     if resolved_date_from is None and resolved_date_to is None:
-        yesterday = date.today() - timedelta(days=1)
-        return yesterday, yesterday
+        # Московский бизнес-день для почасового запуска не зависит от TZ сервера.
+        today = datetime.now(timezone(timedelta(hours=3))).date()
+        return today - timedelta(days=1), today
 
     if resolved_date_to is None:
         resolved_date_to = resolved_date_from
