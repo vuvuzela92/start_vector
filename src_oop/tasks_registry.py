@@ -6,6 +6,7 @@ from src.modules.WB.reports.tasks import orders_report_today
 from src_oop.jobs.add_new_items.run import add_new_items_run, add_new_items_telegram_bot
 from src_oop.jobs.advert_info.budget import advert_budget
 from src_oop.jobs.advert_info.run import advert_info
+from src_oop.jobs.advert_cleanup import advert_cleanup
 from src_oop.jobs.advert.run import advert_stat
 from src_oop.jobs.advert_spend.run import advert_spend
 from src_oop.jobs.autopilot_daily.run import autopilot_daily_run
@@ -149,6 +150,10 @@ TASKS: Dict[str, Dict[str, Any]] = {
     "migration_data_to_hang_run": {
         "func": smart_run(migration_data_to_hang_run),
         "desc": "Google Sheets «Для расчетов БД», лист «Сборочные задания 2» → «ВИСЯЧИЕ + ДОСТАВКА», лист «Сборочные задания 2»",
+    },
+    "advert_cleanup": {
+        "func": smart_run(advert_cleanup),
+        "desc": "Проверка рекламы карточек с закрытым статусом и уведомление коммерческого отдела",
     },
     "advert_info": {
         "func": smart_run(advert_info),
