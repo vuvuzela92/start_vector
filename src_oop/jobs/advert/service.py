@@ -410,20 +410,45 @@ class AdvertStatsService:
             return account_result
 
     def _build_dataframe_from_payload(self, payload: list[dict]) -> pd.DataFrame:
+        """Объединяет зоны размещения и конверсии v4 в дневную статистику артикула."""
         if not payload:
             return pd.DataFrame()
 
-        processed_rows: list[dict] = []
+        from collections import defaultdict
+
+        additive = ("views", "clicks", "atbs", "orders", "shks", "canceled", "sum", "sumPrice")
+        grouped: dict[tuple[int, str, int], dict] = {}
+        position: dict[tuple[int, str, int], list[float]] = defaultdict(lambda: [0.0, 0.0])
         for item in payload:
-            processed_rows.extend(self._expand_campaign_days(item))
-
+            key = (item["advertId"], item["date"], item["nmId"])
+            row = grouped.setdefault(key, {
+                "campaign_id": key[0], "date": key[1], "article_id": key[2],
+                "account": item["account"],
+                **{metric: 0 for metric in additive},
+            })
+            if row["account"] != item["account"]:
+                raise ValueError("Кампания WB принадлежит разным кабинетам.")
+            if item.get("currency") != "RUB":
+                raise ValueError("Статистика WB содержит валюту, отличную от RUB.")
+            for metric in additive:
+                row[metric] += item.get(metric) or 0
+            if item.get("avgPos") is not None and (item.get("views") or 0) > 0:
+                position[key][0] += item["avgPos"] * item["views"]
+                position[key][1] += item["views"]
+        processed_rows = []
+        for key, row in grouped.items():
+            row["sum_price"] = row.pop("sumPrice")
+            views, clicks, orders, amount = (
+                row["views"], row["clicks"], row["orders"], row["sum"]
+            )
+            row["ctr"] = round(clicks * 100 / views, 4) if views else None
+            row["cr"] = round(orders * 100 / clicks, 4) if clicks else None
+            row["cpc"] = round(amount / clicks, 4) if clicks else None
+            row["cpm"] = round(amount * 1000 / views, 4) if views else None
+            weighted, weight = position[key]
+            row["avg_position"] = round(weighted / weight, 4) if weight else None
+            processed_rows.append(row)
         dataframe = pd.DataFrame(processed_rows)
-        if "sum" in dataframe.columns and "views" in dataframe.columns:
-            dataframe["cpm"] = (dataframe["sum"] / dataframe["views"] * 1000).round(4)
-        if "advertId" in dataframe.columns:
-            dataframe = dataframe.rename(columns={"advertId": "campaign_id"})
-
-        dataframe = dataframe.drop_duplicates().copy()
         logger.info(
             "Сформирован DataFrame advert_stat из payload | rows=%s | columns=%s",
             len(dataframe.index),

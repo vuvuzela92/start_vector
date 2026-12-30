@@ -2,11 +2,10 @@ from __future__ import annotations
 
 from sqlalchemy import BigInteger, Date, Numeric, String
 
-FULLSTATS_URL = "https://advert-api.wildberries.ru/adv/v3/fullstats"
-ADVERTS_URL = "https://advert-api.wildberries.ru/api/advert/v2/adverts"
+FULLSTATS_URL = "https://advert-api.wildberries.ru/api/advert/v4/fullstats"
+ADVERTS_URL = "https://advert-api.wildberries.ru/api/advert/v3/adverts"
 
 CAMPAIGN_STATUSES: tuple[int, ...] = (7, 9, 11)
-SUPPORTED_BID_TYPES: tuple[str, ...] = ("unified", "manual")
 
 TABLE_NAME = "advert_stat"
 KEY_COLUMNS: tuple[str, ...] = ("campaign_id", "date", "article_id")
@@ -20,32 +19,11 @@ INT_COLUMNS: list[str] = [
     "views",
     "orders",
     "shks",
-    "atbs_pc",
-    "canceled_pc",
-    "clicks_pc",
-    "views_pc",
-    "orders_pc",
-    "shks_pc",
-    "atbs_android",
-    "canceled_android",
-    "clicks_android",
-    "views_android",
-    "orders_android",
-    "shks_android",
-    "atbs_ios",
-    "canceled_ios",
-    "clicks_ios",
-    "views_ios",
-    "orders_ios",
-    "shks_ios",
 ]
 
 NUMERIC_2_COLUMNS: list[str] = [
     "sum",
     "sum_price",
-    "sum_price_pc",
-    "sum_price_android",
-    "sum_price_ios",
 ]
 
 NUMERIC_4_COLUMNS: list[str] = [
@@ -54,12 +32,6 @@ NUMERIC_4_COLUMNS: list[str] = [
     "cr",
     "ctr",
     "avg_position",
-    "cr_pc",
-    "ctr_pc",
-    "cr_android",
-    "ctr_android",
-    "cr_ios",
-    "ctr_ios",
 ]
 
 DATE_COLUMNS: list[str] = ["date"]

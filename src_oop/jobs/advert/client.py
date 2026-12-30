@@ -22,7 +22,6 @@ from src_oop.jobs.advert.config import (
     REQUEST_TIMEOUT_SECONDS,
     RETRY_BASE_SLEEP_SECONDS,
     RETRY_MAX_SLEEP_SECONDS,
-    SUPPORTED_BID_TYPES,
     validate_advert_config,
 )
 
@@ -160,35 +159,41 @@ class WBAdvertStatsClient:
         account: str,
         token: str,
     ) -> CampaignIdsFetchResult:
-        """Возвращает список рекламных кампаний нужных типов для аккаунта."""
+        """Получает все страницы кампаний WB нужных статусов для полного сбора статистики."""
         headers = {"Authorization": token}
         campaign_ids: set[int] = set()
 
-        request_result = await self._request_json(
-            session=session,
-            method="GET",
-            url=ADVERTS_URL,
-            headers=headers,
-            params={"statuses": ",".join(str(status_id) for status_id in CAMPAIGN_STATUSES)},
-            account=account,
-            request_name="campaign_list",
-        )
-        if request_result.failed or not isinstance(request_result.payload, dict):
-            raise RuntimeError(
-                f"Не удалось получить список кампаний WB для account={account}: {request_result.error_message}"
+        retries_used = attempts_made = responses_429 = 0
+        params = {"statuses": ",".join(str(status_id) for status_id in CAMPAIGN_STATUSES)}
+        seen_cursors: set[str] = set()
+        while True:
+            request_result = await self._request_json(
+                session=session,
+                method="GET",
+                url=ADVERTS_URL,
+                headers=headers,
+                params=params,
+                account=account,
+                request_name="campaign_list",
             )
-
-        adverts = request_result.payload.get("adverts")
-        if not isinstance(adverts, list):
-            raise RuntimeError(f"Ответ списка кампаний WB имеет неверную структуру | account={account}")
-        for advert in adverts:
-            if not isinstance(advert, dict):
-                continue
-            if advert.get("bid_type") not in SUPPORTED_BID_TYPES:
-                continue
-            advert_id = advert.get("id")
-            if isinstance(advert_id, int):
-                campaign_ids.add(advert_id)
+            retries_used += request_result.retries_used
+            attempts_made += request_result.attempts_made
+            responses_429 += request_result.responses_429
+            if request_result.failed or not isinstance(request_result.payload, dict):
+                raise RuntimeError(f"Не удалось получить список кампаний WB для account={account}")
+            adverts = request_result.payload.get("adverts")
+            if not isinstance(adverts, list):
+                raise RuntimeError(f"Неверная структура кампаний WB | account={account}")
+            for advert in adverts:
+                if isinstance(advert, dict) and type(advert.get("advertId")) is int:
+                    campaign_ids.add(advert["advertId"])
+            cursor = request_result.payload.get("next")
+            if cursor == "":
+                break
+            if not isinstance(cursor, str) or cursor in seen_cursors:
+                raise RuntimeError(f"Неверный курсор кампаний WB | account={account}")
+            seen_cursors.add(cursor)
+            params["next"] = cursor
 
         sorted_campaign_ids = sorted(campaign_ids)
         logger.info(
@@ -198,9 +203,9 @@ class WBAdvertStatsClient:
         )
         return CampaignIdsFetchResult(
             campaign_ids=sorted_campaign_ids,
-            retries_used=request_result.retries_used,
-            attempts_made=request_result.attempts_made,
-            responses_429=request_result.responses_429,
+            retries_used=retries_used,
+            attempts_made=attempts_made,
+            responses_429=responses_429,
         )
 
     async def fetch_fullstats_chunk(
@@ -212,7 +217,7 @@ class WBAdvertStatsClient:
         date_from: date,
         date_to: date,
     ) -> FullstatsFetchResult:
-        """Получает полную статистику WB за один date chunk по списку кампаний."""
+        """Получает строки статистики v4 по пачкам кампаний за один диапазон дат."""
         if not campaign_ids:
             logger.info(
                 "Список кампаний пустой, запрос fullstats пропущен | account=%s | date_from=%s | date_to=%s",
@@ -247,7 +252,7 @@ class WBAdvertStatsClient:
                 "ids_sample": list(campaign_chunk[:5]),
             }
             params = {
-                "ids": ",".join(str(campaign_id) for campaign_id in campaign_chunk),
+                "advertIds": ",".join(str(campaign_id) for campaign_id in campaign_chunk),
                 "beginDate": date_from.isoformat(),
                 "endDate": date_to.isoformat(),
             }
@@ -292,8 +297,8 @@ class WBAdvertStatsClient:
                 )
                 continue
 
-            if isinstance(result.payload, list):
-                for item in result.payload:
+            if isinstance(result.payload, dict) and isinstance(result.payload.get("rows"), list):
+                for item in result.payload["rows"]:
                     if not isinstance(item, dict):
                         continue
                     item["account"] = account
@@ -374,7 +379,7 @@ class WBAdvertStatsClient:
                     message = f"Ошибка API WB | HTTP {status} | request={request_name}"
                     return RequestExecutionResult(None, attempt - 1, attempt, failed=True, error_message=message, responses_429=responses_429)
                 else:
-                    expected_payload = isinstance(payload, list) if request_name == "fullstats" else isinstance(payload, dict)
+                    expected_payload = isinstance(payload, dict)
                     if not expected_payload:
                         message = f"Ответ API WB имеет неверную JSON-структуру | request={request_name} | тип={type(payload).__name__}"
                         logger.error(
@@ -389,6 +394,9 @@ class WBAdvertStatsClient:
                         return RequestExecutionResult(None, attempt - 1, attempt, failed=True, error_message=message, responses_429=responses_429)
                     if request_name == "campaign_list" and not isinstance(payload.get("adverts"), list):
                         message = "Ответ списка кампаний WB не содержит массив adverts"
+                        return RequestExecutionResult(None, attempt - 1, attempt, failed=True, error_message=message, responses_429=responses_429)
+                    if request_name == "fullstats" and not isinstance(payload.get("rows"), list):
+                        message = "Ответ статистики WB не содержит массив rows"
                         return RequestExecutionResult(None, attempt - 1, attempt, failed=True, error_message=message, responses_429=responses_429)
                     return RequestExecutionResult(payload, attempt - 1, attempt, responses_429=responses_429)
 
