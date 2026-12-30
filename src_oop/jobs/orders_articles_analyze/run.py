@@ -482,7 +482,7 @@ def _log_duplicate_keys_before_upsert(
     )
 
 
-def orders_article_analyze_run(days_ago_total: int = 2, days_to: int = 1) -> None:
+def orders_article_analyze_run(days_ago_total: int = 7, days_to: int = 1) -> None:
     """
     Запускает полный сценарий построения и записи артикульного анализа по дням.
 
