@@ -4,6 +4,9 @@ import pandas as pd
 from sqlalchemy import text
 
 from src_oop.core.database import Database
+from src_oop.jobs.orders_articles_analyze.advert_allocation import (
+    build_advert_statistics_query,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -590,159 +593,13 @@ class ArticleAnalyzeRepository:
         return df
 
     def get_adv_stat(self, days_ago: int, days_to: int) -> pd.DataFrame:
-        """Возвращает рекламную статистику по артикулам за указанный период.
-
-        Каждое списание кампании относится не более чем к одному артикулу.
-        Приоритет имеет единственный артикул с показами или кликами в день
-        списания. Если дневной активности нет или она неоднозначна, применяется
-        единственный лидер кампании за календарный год при активности не менее
-        7 дней и доле не менее 95% как показов, так и кликов. Год лидера
-        определяется датой списания; неоднозначные расходы не распределяются.
-        """
+        """Возвращает рекламу по артикулам с распределением списаний и бонусов РК."""
         logger.info(
             "Начато выполнение запроса рекламной статистики | method=get_adv_stat | days_ago=%s | days_to=%s",
             days_ago,
             days_to,
         )
-        query = text(f"""WITH spend_agg AS (
-                SELECT
-                    advert_id AS campaign_id,
-                    date,
-                    SUM(upd_sum) AS adv_spend,
-                    SUM(upd_sum) FILTER (
-                        WHERE payment_type IN ('Бонусы', 'Кэшбэк')
-                    ) AS bonuses
-                FROM advert_spend
-                WHERE date BETWEEN CURRENT_DATE - INTERVAL '{days_ago} days'
-                    AND CURRENT_DATE - INTERVAL '{days_to} days'
-                GROUP BY advert_id, date
-            ),
-            campaign_articles AS (
-                SELECT
-                    campaign_id,
-                    date,
-                    article_id,
-                    SUM(COALESCE(clicks, 0)) AS clicks,
-                    SUM(COALESCE("views", 0)) AS views,
-                    ROUND(AVG(cpc), 2) AS cpc,
-                    ROUND(AVG(cpm), 2) AS cpm
-                FROM advert_stat
-                WHERE date BETWEEN CURRENT_DATE - INTERVAL '{days_ago} days'
-                    AND CURRENT_DATE - INTERVAL '{days_to} days'
-                  AND article_id > 0
-                GROUP BY campaign_id, date, article_id
-            ),
-            active_articles AS (
-                SELECT *
-                FROM campaign_articles
-                WHERE clicks > 0 OR views > 0
-            ),
-            daily_choice AS (
-                SELECT
-                    campaign_id,
-                    date,
-                    MIN(article_id) AS article_id
-                FROM active_articles
-                GROUP BY campaign_id, date
-                HAVING COUNT(*) = 1
-            ),
-            year_activity AS (
-                SELECT
-                    campaign_id,
-                    article_id,
-                    spend_year,
-                    COUNT(*) FILTER (WHERE clicks > 0 OR views > 0) AS active_days,
-                    SUM(views) AS views,
-                    SUM(clicks) AS clicks
-                FROM (
-                    SELECT
-                        campaign_id,
-                        article_id,
-                        date,
-                        DATE_TRUNC('year', date)::date AS spend_year,
-                        SUM(COALESCE(clicks, 0)) AS clicks,
-                        SUM(COALESCE("views", 0)) AS views
-                    FROM advert_stat
-                    WHERE DATE_TRUNC('year', date)::date IN (
-                        SELECT DISTINCT DATE_TRUNC('year', date)::date FROM spend_agg
-                    )
-                      AND article_id > 0
-                    GROUP BY campaign_id, article_id, date
-                ) annual_daily
-                GROUP BY campaign_id, article_id, spend_year
-            ),
-            ranked_year AS (
-                SELECT
-                    y.*,
-                    COUNT(*) OVER (PARTITION BY campaign_id, spend_year) AS article_count,
-                    SUM(views) OVER (PARTITION BY campaign_id, spend_year) AS total_views,
-                    SUM(clicks) OVER (PARTITION BY campaign_id, spend_year) AS total_clicks,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY campaign_id, spend_year
-                        ORDER BY active_days DESC, views DESC, clicks DESC, article_id
-                    ) AS position
-                FROM year_activity y
-            ),
-            year_choice AS (
-                SELECT campaign_id, spend_year, article_id
-                FROM ranked_year
-                WHERE position = 1
-                  AND (
-                      article_count = 1
-                      OR (
-                          active_days >= 7
-                          AND views >= total_views * 0.95
-                          AND (total_clicks = 0 OR clicks >= total_clicks * 0.95)
-                      )
-                  )
-            ),
-            assigned_spend AS (
-                SELECT
-                    s.date,
-                    COALESCE(d.article_id, y.article_id) AS article_id,
-                    s.adv_spend,
-                    s.bonuses
-                FROM spend_agg s
-                LEFT JOIN daily_choice d
-                  ON d.campaign_id = s.campaign_id AND d.date = s.date
-                LEFT JOIN year_choice y
-                  ON y.campaign_id = s.campaign_id
-                 AND y.spend_year = DATE_TRUNC('year', s.date)::date
-                WHERE d.article_id IS NOT NULL OR y.article_id IS NOT NULL
-            ),
-            stat_by_article AS (
-                SELECT
-                    article_id,
-                    date,
-                    SUM(clicks) AS clicks,
-                    SUM(views) AS views,
-                    ROUND(AVG(cpc), 2) AS cpc,
-                    ROUND(AVG(cpm), 2) AS cpm
-                FROM campaign_articles
-                GROUP BY article_id, date
-            ),
-            spend_by_article AS (
-                SELECT
-                    article_id,
-                    date,
-                    SUM(adv_spend) AS adv_spend,
-                    SUM(bonuses) AS bonuses
-                FROM assigned_spend
-                GROUP BY article_id, date
-            )
-            SELECT
-                st.article_id,
-                st.date,
-                st.clicks,
-                st.views,
-                ROUND((st.clicks::NUMERIC / NULLIF(st.views, 0)) * 100, 2) AS ctr,
-                st.cpc,
-                st.cpm,
-                sp.adv_spend,
-                sp.bonuses
-            FROM stat_by_article st
-            LEFT JOIN spend_by_article sp
-              ON sp.article_id = st.article_id AND sp.date = st.date;""")
+        query = build_advert_statistics_query(days_ago, days_to)
         df = Database.read_sql_to_dataframe(query)
         logger.info(
             "Запрос рекламной статистики выполнен | method=get_adv_stat | rows=%s | columns=%s",

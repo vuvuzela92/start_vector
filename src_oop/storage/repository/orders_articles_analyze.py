@@ -3,6 +3,9 @@ import pandas as pd
 from sqlalchemy import text
 import logging
 from src_oop.jobs.orders_articles_analyze.tables_scheme import orders_articles_analyze_table
+from src_oop.jobs.orders_articles_analyze.advert_allocation import (
+    build_advert_statistics_query,
+)
 from src_oop.storage.repository.repository import GetDataFromDB
 from src_oop.core.database import Database
 
@@ -273,24 +276,8 @@ class ArticleAnalyze:
             return pd.read_sql(query, connection)
     
     def get_adv_stat(self, days_ago: int = 30, days_to: int = 1) -> pd.DataFrame:
-        query = text(f"""SELECT as3.article_id,
-            as3.date,
-            SUM(as3.clicks) AS clicks,
-            SUM(as3."views") AS "views",
-            ROUND(AVG(as3.cpc), 2) AS cpc,
-            ROUND(AVG(as3.cpm), 2) AS cpm,
-            SUM(as2.upd_sum) AS adv_spend,
-            SUM(CASE WHEN as2.payment_type IN ('Бонусы','Кэшбэк')
-                            THEN as2.upd_sum END) AS bonuses
-        FROM advert_stat as3
-        LEFT JOIN advert_spend as2
-        ON as2.advert_id = as3.campaign_id
-        AND as2.date = as3.date
-        WHERE as3.date BETWEEN CURRENT_DATE - INTERVAL '{days_ago} days' AND CURRENT_DATE - INTERVAL '{days_to}'
-        AND as2.date BETWEEN CURRENT_DATE - INTERVAL '{days_ago} days' AND CURRENT_DATE - INTERVAL '{days_to}'
-        GROUP BY as3.article_id,
-            as3.date;
-        """)
+        """Считает артикульную рекламу без повторного учёта списаний общих РК."""
+        query = build_advert_statistics_query(days_ago, days_to)
 
         # Используем контекстный менеджер соединения
         with self.engine.connect() as connection:
